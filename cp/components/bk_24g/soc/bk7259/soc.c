@@ -77,7 +77,24 @@ static bk_err_t clock_ctrl_wrapper(uint8_t clock_state)
 
 static void vote_rf_ctrl_wrapper(uint8_t cmd)
 {
-    rf_module_vote_ctrl(cmd, 1 << 1); //RF_BY_BLE_BIT
+#define RF_TASK_TYPE_BASE_MASK        (0x0000FFFFU)
+#define RF_TASK_TYPE_LINK_SHIFT       (16U)
+#define RF_TASK_TYPE_LINK_MASK        (0xFFFF0000U)
+#define RF_TASK_TYPE_BLE_BT_LINK_MAX  (32U)
+#define RF_TASK_TYPE_MAKE(task, link) ((((uint32_t)(link) & 0xFFFFU) << RF_TASK_TYPE_LINK_SHIFT) | ((uint32_t)(task) & RF_TASK_TYPE_BASE_MASK))
+
+    uint8_t op = (cmd == RF_OPEN ? RF_OPERATION_APPLY : RF_OPERATION_FREE);
+    uint32_t task_type = RF_TASK_TYPE_MAKE(RF_TASK_TYPE_BLE_CONNECT, 0);
+
+    RF_PLL_CTRL_RESULT_T ret =  rf_pll_ctrl(MODULE_TYPE_BLE_BT, op, RF_PATH_BT_IQ, RF_PLL_LOW,
+                                            RF_PRIORITY_BLE_BT_HIGH,
+                                            task_type,
+                                            true, 100000, false);
+
+    if (ret.result != RF_ARBIT_RESULT_SUCCESS  && task_type != RF_TASK_TYPE_BLE_FREE_ALL)
+    {
+        BK_LOGE(NULL, "2.4g pll failed, result: %d %d %d %d\n", ret.result, ret.recommend_time_us, op, task_type);
+    }
 }
 
 static void set_pwr_table_wrapper(void)
