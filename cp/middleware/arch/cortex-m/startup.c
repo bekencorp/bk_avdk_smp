@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include "wdt_driver.h"
 #include "sys_hal.h"
+#include "sys_pm_hal.h"
 
 #if CONFIG_DEBUG_VERSION || CONFIG_DUMP_ENABLE
 #define CP_SEC_DUMP_ABI_INFO 0x53440130U
@@ -243,7 +244,11 @@ __NO_RETURN ENTRY_SECTION void Reset_Handler(void)
   __disable_irq();
   dlv_hook();
   g_reset_entry_state = 1;
-
+#if CONFIG_POR_DEBUG
+  sys_config_por_snapshot_save((uint32_t)sys_config_por());
+#else
+  sys_config_por();
+#endif
   __set_MSPLIM((uint32_t)(&__STACK_LIMIT));
 
   bk_wdt_force_feed();

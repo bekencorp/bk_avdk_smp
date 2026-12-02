@@ -3871,12 +3871,16 @@ void sys_hal_early_init(void)
 	sys_hal_analog_set(ANALOG_REG2, 0x04248050); //wangjian20221110 xtal=0x50
 	sys_hal_analog_set(ANALOG_REG3, 0xC5F00B88); //ronghui20241226 <10>=1 for xtal
 	sys_hal_analog_set(ANALOG_REG4, 0x9FC9A7F0);
-	sys_hal_analog_set(ANALOG_REG9, 0x57E627E6); //shuguang20241226 <8:6>=7 for EVM
+	val = sys_hal_analog_get(ANALOG_REG9);
+	val = (val & 0x8000U) | (0x57E627E6 & ~0x8000U); //keep 0x49[15] vporsel configured by bl2 sys_config_por()
+	sys_hal_analog_set(ANALOG_REG9, val); //shuguang20241226 <8:6>=7 for EVM
 
 	//if ((chip_id & PM_CHIP_ID_MASK) == (PM_CHIP_ID_BK7259 & PM_CHIP_ID_MASK))
 	{
 		sys_hal_analog_set(ANALOG_REG10, 0x786BC867 | (0x1<<9));
-		sys_hal_analog_set(ANALOG_REG11, 0xC3DD4587);//siqing20260202 bit[27:25] = 1 for Reduce BUCK frequency to 1 MHz
+		val = sys_hal_analog_get(ANALOG_REG11);
+		val = (val & 0x6000U) | (0xC3DD4587 & ~0x6000U); //keep 0x4b[14:13] vbatdetsel configured by bl2 sys_config_por()
+		sys_hal_analog_set(ANALOG_REG11, val);//siqing20260202 bit[27:25] = 1 for Reduce BUCK frequency to 1 MHz
 		sys_hal_analog_set(ANALOG_REG12, 0x346E9878);
 		sys_hal_analog_set(ANALOG_REG13, 0x346E9858);//siqing20260330 bit[5]=0 per V2 sys_ana.ini 0x4d: dzcdcal (bit4)=1, dzcdmsel (bit5)=0; do not set both to 1. Low-power BUCK_L discontinuous-current reverse conduction caused abnormal measured efficiency.
 		sys_hal_analog_set(ANALOG_REG14, 0x74E670EE);
@@ -3922,12 +3926,16 @@ void sys_hal_early_init_sleep(void)
 	sys_hal_analog_set(ANALOG_REG2, 0x04248050); //wangjian20221110 xtal=0x50
 	sys_hal_analog_set(ANALOG_REG3, 0xC5F00B88); //ronghui20241226 <10>=1 for xtal
 	sys_hal_analog_set(ANALOG_REG4, 0x9FC9A7F0);
-	sys_hal_analog_set(ANALOG_REG9, 0x57E627E6); //shuguang20241226 <8:6>=7 for EVM
+	val = sys_hal_analog_get(ANALOG_REG9);
+	val = (val & 0x8000U) | (0x57E627E6 & ~0x8000U); //keep 0x49[15] vporsel configured by bl2 sys_config_por()
+	sys_hal_analog_set(ANALOG_REG9, val); //shuguang20241226 <8:6>=7 for EVM
 
 	//if ((chip_id & PM_CHIP_ID_MASK) == (PM_CHIP_ID_BK7259 & PM_CHIP_ID_MASK))
 	{
 		sys_hal_analog_set(ANALOG_REG10, 0x786BC867 | (0x1<<9));
-		sys_hal_analog_set(ANALOG_REG11, 0xC3DD4587);//siqing20260202 bit[27:25] = 1 for Reduce BUCK frequency to 1 MHz
+		val = sys_hal_analog_get(ANALOG_REG11);
+		val = (val & 0x6000U) | (0xC3DD4587 & ~0x6000U); //keep 0x4b[14:13] vbatdetsel configured by bl2 sys_config_por()
+		sys_hal_analog_set(ANALOG_REG11, val);//siqing20260202 bit[27:25] = 1 for Reduce BUCK frequency to 1 MHz
 		sys_hal_analog_set(ANALOG_REG12, 0x346E9878);
 		sys_hal_analog_set(ANALOG_REG13, 0x346E9858);//siqing20260330 bit[5]=0 per V2 sys_ana.ini 0x4d: dzcdcal (bit4)=1, dzcdmsel (bit5)=0; do not set both to 1. Low-power BUCK_L discontinuous-current reverse conduction caused abnormal measured efficiency.
 		sys_hal_analog_set(ANALOG_REG14, 0xF4E670EE);

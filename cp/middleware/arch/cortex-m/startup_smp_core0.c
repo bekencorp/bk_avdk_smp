@@ -20,6 +20,7 @@
 #include <stdint.h>
 #include "wdt_driver.h"
 #include "sys_hal.h"
+#include "sys_pm_hal.h"
 #include "dbg_probe.h"
 
 #if CONFIG_DEBUG_VERSION || CONFIG_DUMP_ENABLE
@@ -203,12 +204,11 @@ volatile uint32_t g_reset_entry_state_core0 = 0;
  *----------------------------------------------------------------------------*/
 __NO_RETURN ENTRY_SECTION void Reset_Handler_Core0(void)
 {
-    g_reset_entry_state_core0 = 1;
-    dlv_hook();
-
-    __set_MSPLIM((uint32_t)(&__STACK_LIMIT_CORE0));
-
     __disable_irq();
+    dlv_hook();
+    sys_config_por();
+    g_reset_entry_state_core0 = 1;
+    __set_MSPLIM((uint32_t)(&__STACK_LIMIT_CORE0));
 
     dbg_probe_init();
     dbg_probe_early_stage(0u, 1);

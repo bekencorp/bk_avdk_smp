@@ -358,6 +358,7 @@ void sys_hal_analog_set_default(void)
 
 void sys_hal_analog_set_deep_sleep_default(void)
 {
+	uint32_t val;
 	sys_hal_enable_spi_latch();
 	sys_hal_analog_set(ANALOG_REG0, 0x71105b57);
 	sys_hal_analog_set(ANALOG_REG1, 0x00655044);
@@ -370,10 +371,14 @@ void sys_hal_analog_set_deep_sleep_default(void)
 	sys_hal_analog_set(ANALOG_REG6, 0x80088200);
 	sys_hal_analog_set(ANALOG_REG7, 0x622e7080);
 	sys_hal_analog_set(ANALOG_REG8, 0x0c4ec4ec);
-	sys_hal_analog_set(ANALOG_REG9, 0x57c62323);
+	val = sys_hal_analog_get(ANALOG_REG9);
+	val = (val & 0x8000U) | (0x57c62323 & ~0x8000U); //keep 0x49[15] vporsel configured by bl2 sys_config_por()
+	sys_hal_analog_set(ANALOG_REG9, val);
 
 	sys_hal_analog_set(ANALOG_REG10, 0xf8aec0a4);
-	sys_hal_analog_set(ANALOG_REG11, 0x6255c3a7);
+	val = sys_hal_analog_get(ANALOG_REG11);
+	val = (val & 0x6000U) | (0x6255c3a7 & ~0x6000U); //keep 0x4b[14:13] vbatdetsel configured by bl2 sys_config_por()
+	sys_hal_analog_set(ANALOG_REG11, val);
 	sys_hal_analog_set(ANALOG_REG12, 0xd47a90fa);
 	sys_hal_analog_set(ANALOG_REG13, 0xd47ac36a);
 
@@ -420,6 +425,137 @@ void sys_hal_analog_set_deep_sleep_default(void)
 
 	sys_hal_disable_spi_latch();
 }
+
+#define POR_REG_WRITE(addr, val)  (*(volatile uint32_t *)(addr) = (uint32_t)(val))
+#define POR_REG_READ(addr)        (*(volatile uint32_t *)(addr))
+
+#define POR_SYS_ANASPI_FREQ_ADDR   (SOC_SYS_REG_BASE + (0xbU << 2))
+#define POR_SYS_ANA_REG9_ADDR      (SOC_SYS_REG_BASE + (0x49U << 2))
+#define POR_SYS_ANA_REG10_ADDR     (SOC_SYS_REG_BASE + (0x4aU << 2))
+#define POR_SYS_ANA_REG11_ADDR     (SOC_SYS_REG_BASE + (0x4bU << 2))
+
+/* sys reg 0x0b [0:5] anaspi_freq: analog SPI clock divider. */
+#define POR_ANASPI_FREQ_MASK       (0x3FU)
+/* 0x49[15] vporsel: 0:1.8V por, 1:2.8V por */
+#define POR_REG9_VPORSEL_POS       (15U)
+/* 0x4b[14:13] vbatdetsel<1:0>: vbat det select, 00:2.8V; ... 11:3.0V */
+#define POR_REG11_VBATDETSEL_POS   (13U)
+#define POR_REG11_VBATDETSEL_MASK  (0x3U)
+/* 0x4a[9] spi_latch1v: spi latch control */
+#define POR_REG10_SPI_LATCH1V_POS  (9U)
+
+#define POR_VPORSEL_HIGH_REF_3V    (1U)
+#define POR_VBATDETSEL_2V9         (0U)
+#define POR_VBATDETSEL_2V96        (1U)
+
+/* Same default values as sys_hal_early_init() / bl2_clock_analog_early_init(). */
+#define POR_ANA_REG9_DEFAULT       (0x57E627E6U)
+#define POR_ANA_REG10_DEFAULT      (0x786BC867U)
+#define POR_ANA_REG11_DEFAULT      (0xC3DD4587U)
+
+static void sys_config_por_delay(volatile uint32_t times)
+{
+	while (times--) {
+	}
+}
+
+static void sys_config_por_analog_write(uint32_t addr, uint32_t value)
+{
+	sys_ll_set_analog_reg_value(addr, value);
+}
+
+int sys_config_por(void)
+{
+	/* Already configured (e.g. latched by the bootloader, or analog state kept
+	 * across deepsleep wakeup): skip so the POR threshold is latched only once. */
+	if (POR_REG_READ(POR_SYS_ANA_REG9_ADDR) & (1U << POR_REG9_VPORSEL_POS)) {
+		return 1;
+	}
+
+	uint32_t ana_reg9  = POR_ANA_REG9_DEFAULT;
+	uint32_t ana_reg10 = POR_ANA_REG10_DEFAULT;
+	uint32_t ana_reg11 = POR_ANA_REG11_DEFAULT;
+
+	/* Set the analog SPI clock divider to 2; keep it at 2 afterwards (no restore). */
+	POR_REG_WRITE(POR_SYS_ANASPI_FREQ_ADDR, (POR_REG_READ(POR_SYS_ANASPI_FREQ_ADDR) & ~POR_ANASPI_FREQ_MASK) | 2U);
+	sys_config_por_delay(100);
+
+	/* 0x49[15] vporsel = 1: 2.8V por threshold. */
+	ana_reg9 |= (POR_VPORSEL_HIGH_REF_3V << POR_REG9_VPORSEL_POS);
+	/* 0x4b[14:13] vbatdetsel = 1: 2.96V vbat detect threshold. */
+	ana_reg11 &= ~(POR_REG11_VBATDETSEL_MASK << POR_REG11_VBATDETSEL_POS);
+	ana_reg11 |= (POR_VBATDETSEL_2V96 << POR_REG11_VBATDETSEL_POS);
+
+	/* 0x4a[9] spi_latch1v = 1 while the POR thresholds are written. */
+	ana_reg10 |= (1U << POR_REG10_SPI_LATCH1V_POS);
+	sys_config_por_analog_write(POR_SYS_ANA_REG10_ADDR, ana_reg10);
+	sys_config_por_analog_write(POR_SYS_ANA_REG9_ADDR, ana_reg9);
+	sys_config_por_analog_write(POR_SYS_ANA_REG11_ADDR, ana_reg11);
+	/* spi_latch1v 1 -> 0 latches the new POR thresholds in the analog block. */
+	ana_reg10 &= ~(1U << POR_REG10_SPI_LATCH1V_POS);
+	sys_config_por_analog_write(POR_SYS_ANA_REG10_ADDR, ana_reg10);
+	sys_config_por_delay(1000);
+
+	return 0;
+}
+
+/* POR debug switch: defined in sys_pm_hal.h. */
+#if CONFIG_POR_DEBUG
+/*
+ * POR boot snapshot: the analog REG9/REG11 values (the registers configured
+ * by sys_config_por() above, i.e. the ana_reg9/ana_reg11 values written at
+ * the vporsel/vbatdetsel lines) read back right after sys_config_por() in
+ * the app Reset_Handler (startup.c) and kept in .noinit SRAM - a block the
+ * linker leaves unused/untouched, so the data survives the C runtime RAM
+ * (re)init and can be printed later by the CLI (cli_pwr.c "pm debug" dump).
+ * `configured' records the sys_config_por() return value (0 = configured by
+ * the app, 1 = already latched by the bootloader). Magic distinguishes a
+ * valid snapshot from power-on SRAM garbage.
+ */
+#define POR_SNAPSHOT_MAGIC       0x504F5231U  /* "POR1" */
+
+typedef struct {
+	uint32_t magic;
+	uint32_t reg9;
+	uint32_t reg11;
+	uint32_t reg14;
+	uint32_t configured;
+} por_boot_snapshot_t;
+
+static por_boot_snapshot_t g_por_boot_snapshot
+__attribute__((section(".noinit.por_snapshot"), aligned(4)));
+
+void sys_config_por_snapshot_save(uint32_t configured)
+{
+	g_por_boot_snapshot.configured = configured;
+	g_por_boot_snapshot.reg9 = sys_hal_analog_get(ANALOG_REG9);
+	g_por_boot_snapshot.reg11 = sys_hal_analog_get(ANALOG_REG11);
+	g_por_boot_snapshot.reg14 = sys_hal_analog_get(ANALOG_REG14);
+	/* Write magic last so a snapshot is never half-built. */
+	g_por_boot_snapshot.magic = POR_SNAPSHOT_MAGIC;
+}
+
+int sys_config_por_snapshot_get(uint32_t *reg9, uint32_t *reg11, uint32_t *reg14, uint32_t *configured)
+{
+	if (g_por_boot_snapshot.magic != POR_SNAPSHOT_MAGIC) {
+		return -1;
+	}
+	if (reg9) {
+		*reg9 = g_por_boot_snapshot.reg9;
+	}
+	if (reg11) {
+		*reg11 = g_por_boot_snapshot.reg11;
+	}
+	if (reg14) {
+		*reg14 = g_por_boot_snapshot.reg14;
+	}
+	if (configured) {
+		*configured = g_por_boot_snapshot.configured;
+	}
+	return 0;
+}
+#endif /* CONFIG_POR_DEBUG */
+
 void sys_hal_gpio_state_sleep_default(void)
 {
 	for (gpio_id_t i = 0; i < GPIO_NUM_MAX; i++)

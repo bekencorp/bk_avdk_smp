@@ -118,3 +118,18 @@
 #if CONFIG_DEEP_LV_DEBUG_LOG
 void sys_hal_lv_aon_debug_flush(void);
 #endif
+
+/* POR threshold configuration (sys_pm_hal.c): raise the POR / vbat detect
+ * thresholds so a marginal VBAT holds the chip in reset. Called as the
+ * first step of the app Reset_Handler. */
+int sys_config_por(void);
+
+#ifndef CONFIG_POR_DEBUG
+#define CONFIG_POR_DEBUG 0
+#endif
+#if CONFIG_POR_DEBUG
+/* POR boot snapshot (sys_pm_hal.c): saved to .noinit SRAM by the app
+ * Reset_Handler, dumped by the CLI (cli_pwr.c "pm debug"). */
+void sys_config_por_snapshot_save(uint32_t configured);
+int sys_config_por_snapshot_get(uint32_t *reg9, uint32_t *reg11, uint32_t *reg14, uint32_t *configured);
+#endif
