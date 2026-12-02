@@ -45,6 +45,7 @@ struct bk_audio_player_sink
 bk_audio_player_sink_t *audio_sink_new(int priv_size);
 
 bk_audio_player_sink_t *audio_sink_open(bk_audio_player_handle_t player, audio_sink_type_t sink_type, void *param);
+int audio_sink_check_param(bk_audio_player_handle_t player, audio_sink_type_t sink_type, int rate, int bits, int ch);
 int audio_sink_close(bk_audio_player_sink_t *sink);
 
 int audio_sink_write_data(bk_audio_player_sink_t *sink, char *buffer, int len);

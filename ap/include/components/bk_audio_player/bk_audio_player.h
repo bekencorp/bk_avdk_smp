@@ -255,6 +255,32 @@ int bk_audio_player_jumpto(bk_audio_player_handle_t handle, int idx);
 int bk_audio_player_seek(bk_audio_player_handle_t handle, int second);
 
 /**
+ * @brief Probe whether a uri can be played, without starting playback.
+ *
+ * Opens the source, parses the container/codec header and closes it again;
+ * no audio data is decoded. The result reports the stream parameters and
+ * whether a decoder is registered for that format, so the application can
+ * filter or grey out unsupported entries before calling start/jumpto.
+ *
+ * @note       The param check of the default sink (device or file) is applied,
+ *             but the sink is not opened here; hardware open failures are only
+ *             known during playback.
+ *
+ * @param[in]  handle  Instance handle.
+ * @param[in]  uri     Local file path or network url.
+ * @param[out] info    Probe result, see audio_probe_info_t.
+ *
+ * @return         Error code.
+ *                 - AUDIO_PLAYER_OK: Supported, info filled with stream parameters.
+ *                 - AUDIO_PLAYER_INVALID: Invalid parameter.
+ *                 - AUDIO_PLAYER_NOT_INIT: Player not initialized.
+ *                 - AUDIO_PLAYER_ERR_FILE_NOT_FOUND: Source can not be opened.
+ *                 - AUDIO_PLAYER_ERR_UNSUPPORTED_FORMAT: Unknown format or no decoder.
+ *                 - AUDIO_PLAYER_ERR_DECODE: Header parsed but stream info is invalid.
+ */
+int bk_audio_player_probe(bk_audio_player_handle_t handle, const char *uri, audio_probe_info_t *info);
+
+/**
  * @brief Extract metadata from an audio file.
  *
  * This API opens the specified audio file and fills the metadata structure with

@@ -21,6 +21,9 @@
 #include "play_sm.h"
 #include "music_list.h"
 #include "plugin_manager.h"
+#include "codec_api.h"
+#include "source_api.h"
+#include "sink_api.h"
 #include <os/str.h>
 #include <components/bk_platform.h>
 
@@ -182,6 +185,52 @@ static int _play_music_index(bk_audio_player_handle_t player, int index)
     return ret;
 }
 
+static int _play_music_index_skip(bk_audio_player_handle_t player, int index, int direction)
+{
+    int count;
+    int tried = 0;
+    int ret = AUDIO_PLAYER_ERR;
+
+    if (!player || index < 0)
+    {
+        return AUDIO_PLAYER_ERR;
+    }
+
+    count = music_list_get_count(player->music_list);
+    if (count <= 0)
+    {
+        return AUDIO_PLAYER_ERR;
+    }
+
+    player->skip_in_progress++;
+    while ((tried < count) && (index >= 0) && (index < count))
+    {
+        player->cur_music_index = index;
+        ret = _play_music_index(player, index);
+        if (AUDIO_PLAYER_OK == ret)
+        {
+            break;
+        }
+
+        BK_LOGW(AUDIO_PLAYER_TAG, "%s, skip unplayable index:%d, ret:%d\n", __func__, index, ret);
+        index += direction;
+        tried++;
+    }
+    player->skip_in_progress--;
+
+    return ret;
+}
+
+static int _play_music_by_policy(bk_audio_player_handle_t player, int index, int direction)
+{
+    if (player->failure_policy == AUDIO_PLAYER_FAILURE_SKIP_NEXT)
+    {
+        return _play_music_index_skip(player, index, direction);
+    }
+
+    return _play_music_index(player, index);
+}
+
 static int _bk_player_exit(bk_audio_player_handle_t player)
 {
     player->running = 0;
@@ -232,7 +281,17 @@ static void _bk_event_handler(bk_audio_player_handle_t player, audio_player_even
         player->event_handler_app(event, extra_info, player->event_handler_args);
     }
 
-    if (event != AUDIO_PLAYER_EVENT_SONG_FINISH && event != AUDIO_PLAYER_EVENT_SONG_FAILURE)
+    if (event == AUDIO_PLAYER_EVENT_SONG_FAILURE)
+    {
+        /* Skip loop reports every failed track; only start skipping outside it */
+        if (player->failure_policy == AUDIO_PLAYER_FAILURE_SKIP_NEXT && player->skip_in_progress == 0)
+        {
+            _bk_cmd_dispatch(player, CMD_NEXT, NULL);
+        }
+        return;
+    }
+
+    if (event != AUDIO_PLAYER_EVENT_SONG_FINISH)
     {
         return;
     }
@@ -281,7 +340,7 @@ static int _bk_cmd_dispatch(bk_audio_player_handle_t player, int cmd, void *cont
             {
                 _set_music_index_by_random_number(player);
             }
-            ret = _play_music_index(player, _cur_music_index(player));
+            ret = _play_music_by_policy(player, _cur_music_index(player), 1);
         }
         break;
 
@@ -300,14 +359,14 @@ static int _bk_cmd_dispatch(bk_audio_player_handle_t player, int cmd, void *cont
         case CMD_PREV:
         {
             int index = _advance_music_index(player, -1);
-            ret = _play_music_index(player, index);
+            ret = _play_music_by_policy(player, index, -1);
         }
         break;
 
         case CMD_NEXT:
         {
             int index = _advance_music_index(player, 1);
-            ret = _play_music_index(player, index);
+            ret = _play_music_by_policy(player, index, 1);
         }
         break;
 
@@ -315,7 +374,7 @@ static int _bk_cmd_dispatch(bk_audio_player_handle_t player, int cmd, void *cont
         {
             int index = *((int *)control);
             index = _set_music_index(player, index);
-            ret = _play_music_index(player, index);
+            ret = _play_music_by_policy(player, index, 1);
         }
         break;
 
@@ -532,6 +591,8 @@ int bk_audio_player_new(bk_audio_player_handle_t *handle, bk_audio_player_cfg_t 
         return AUDIO_PLAYER_ERR;
     }
     player->play_mode = AUDIO_PLAYER_MODE_DEFAULT;
+    player->failure_policy = cfg->failure_policy;
+    player->skip_in_progress = 0;
     player->cur_music_index = 0;
     player->cur_url = NULL;
 
@@ -932,6 +993,91 @@ int bk_audio_player_seek(bk_audio_player_handle_t handle, int second)
     player->seek_in_progress = 1;
     player->seek_position = second;
     return AUDIO_PLAYER_OK;
+}
+
+int bk_audio_player_probe(bk_audio_player_handle_t handle, const char *uri, audio_probe_info_t *info)
+{
+    bk_audio_player_source_t *source = NULL;
+    bk_audio_player_decoder_t *codec = NULL;
+    audio_info_t codec_info;
+    int codec_type;
+    int ret = AUDIO_PLAYER_OK;
+
+    CHECK_HANDLE(handle);
+
+    if (!uri || !info)
+    {
+        return AUDIO_PLAYER_INVALID;
+    }
+
+    os_memset(info, 0, sizeof(*info));
+    info->format = AUDIO_FORMAT_UNKNOWN;
+
+    /* Open the source and let the registered decoder parse the header only;
+     * close both again, playback state is left untouched. */
+    source = audio_source_open_url(handle, (char *)uri);
+    if (!source)
+    {
+        BK_LOGW(AUDIO_PLAYER_TAG, "%s, open source %s fail\n", __func__, uri);
+        ret = AUDIO_PLAYER_ERR_FILE_NOT_FOUND;
+        goto out;
+    }
+
+    codec_type = audio_source_get_codec_type(source);
+    info->format = (audio_format_t)codec_type;
+    if (codec_type == AUDIO_FORMAT_UNKNOWN)
+    {
+        BK_LOGW(AUDIO_PLAYER_TAG, "%s, unsupported uri %s\n", __func__, uri);
+        ret = AUDIO_PLAYER_ERR_UNSUPPORTED_FORMAT;
+        goto out;
+    }
+
+    codec = audio_codec_open(handle, (audio_format_t)codec_type, NULL, source);
+    if (!codec)
+    {
+        BK_LOGW(AUDIO_PLAYER_TAG, "%s, no decoder for codec_type %d\n", __func__, codec_type);
+        ret = AUDIO_PLAYER_ERR_UNSUPPORTED_FORMAT;
+        goto out;
+    }
+
+    if (audio_codec_get_info(codec, &codec_info) != 0)
+    {
+        BK_LOGW(AUDIO_PLAYER_TAG, "%s, get codec info fail\n", __func__);
+        ret = AUDIO_PLAYER_ERR_DECODE;
+        goto out;
+    }
+
+    info->sample_rate    = codec_info.sample_rate;
+    info->channel_number = codec_info.channel_number;
+    info->sample_bits    = codec_info.sample_bits;
+    info->duration_ms    = (int)codec_info.duration;
+
+    if (audio_sink_check_param(handle, handle->output_to_file ? AUDIO_SINK_FILE : AUDIO_SINK_DEVICE,
+                               codec_info.sample_rate, codec_info.sample_bits, codec_info.channel_number) != AUDIO_PLAYER_OK)
+    {
+        BK_LOGW(AUDIO_PLAYER_TAG, "%s, sink rejected %dHz/%dbit/%dch\n", __func__,
+                codec_info.sample_rate, codec_info.sample_bits, codec_info.channel_number);
+        ret = AUDIO_PLAYER_ERR_DEVICE;
+        goto out;
+    }
+
+out:
+    if (codec)
+    {
+        audio_codec_close(codec);
+    }
+    if (source)
+    {
+        audio_source_close(source);
+    }
+
+    info->supported = (ret == AUDIO_PLAYER_OK) ? 1 : 0;
+    info->reason = ret;
+
+    BK_LOGI(AUDIO_PLAYER_TAG, "%s, uri %s, format %d, rate %d, ch %d, bits %d, duration %dms, supported %d, reason %d\n",
+            __func__, uri, info->format, info->sample_rate, info->channel_number,
+            info->sample_bits, info->duration_ms, info->supported, info->reason);
+    return ret;
 }
 
 void bk_audio_player_notify(bk_audio_player_handle_t player, audio_player_event_type_t event, void *extra_info)

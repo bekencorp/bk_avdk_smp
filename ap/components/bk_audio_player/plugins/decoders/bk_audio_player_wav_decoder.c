@@ -570,7 +570,13 @@ static int wav_decoder_get_data(bk_audio_player_decoder_t *decoder, char *buffer
                 goto read_pcm_again;
             }
 
-            if (ret <= 0)
+            if (ret == 0)
+            {
+                /* EOF: return 0 so play_sm reports SONG_FINISH instead of a decode error */
+                return 0;
+            }
+
+            if (ret < 0)
             {
                 return -1;
             }
@@ -599,6 +605,7 @@ static int wav_decode_g711(bk_audio_player_decoder_t *decoder, char *buffer, int
     int16_t *out = (int16_t *)buffer;
     int samples_needed = len / 2;
     int samples_out = 0;
+    bool eof = false;
 
     uint8_t temp[256];
 
@@ -618,7 +625,12 @@ static int wav_decode_g711(bk_audio_player_decoder_t *decoder, char *buffer, int
         {
             goto read_g711_again;
         }
-        if (ret <= 0)
+        if (ret == 0)
+        {
+            eof = true;
+            break;
+        }
+        if (ret < 0)
         {
             break;
         }
@@ -640,7 +652,7 @@ static int wav_decode_g711(bk_audio_player_decoder_t *decoder, char *buffer, int
 
     if (samples_out == 0)
     {
-        return -1;
+        return eof ? 0 : -1;
     }
 
     return samples_out * 2;
@@ -801,6 +813,7 @@ static int wav_decode_adpcm(bk_audio_player_decoder_t *decoder, char *buffer, in
     int16_t *out = (int16_t *)buffer;
     int samples_needed = len / 2;
     int samples_out = 0;
+    bool eof = false;
 
     if (!priv->block_buffer || !priv->pcm_buffer)
     {
@@ -819,7 +832,12 @@ static int wav_decode_adpcm(bk_audio_player_decoder_t *decoder, char *buffer, in
             {
                 goto read_adpcm_block_again;
             }
-            if (ret <= 0)
+            if (ret == 0)
+            {
+                eof = true;
+                break;
+            }
+            if (ret < 0)
             {
                 break;
             }
@@ -844,7 +862,7 @@ static int wav_decode_adpcm(bk_audio_player_decoder_t *decoder, char *buffer, in
 
     if (samples_out == 0)
     {
-        return -1;
+        return eof ? 0 : -1;
     }
 
     return samples_out * 2;

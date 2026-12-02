@@ -41,6 +41,10 @@ typedef enum
     AUDIO_PLAYER_NO_MEM,              /*!< Out of memory */
     AUDIO_PLAYER_PROGRESS,            /*!< Operation in progress */
     AUDIO_PLAYER_INVALID,             /*!< Invalid parameter */
+    AUDIO_PLAYER_ERR_UNSUPPORTED_FORMAT, /*!< Container/codec not recognized, or no decoder registered for it */
+    AUDIO_PLAYER_ERR_FILE_NOT_FOUND,     /*!< Source (file or url) can not be opened */
+    AUDIO_PLAYER_ERR_DECODE,             /*!< Decoder failed to read stream info or data */
+    AUDIO_PLAYER_ERR_DEVICE,             /*!< Audio sink (DAC/UAC) failed to open or write */
     AUDIO_PLAYER_TIMEOUT = -200,      /*!< Operation timeout */
 } audio_player_error_code_t;
 
@@ -187,6 +191,7 @@ typedef struct bk_audio_player_sink_ops
     int (*write)(bk_audio_player_sink_t *sink, char *buffer, int len);                       /*!< Write PCM data */
     int (*control)(bk_audio_player_sink_t *sink, audio_sink_control_t control);              /*!< Control (optional) */
     int (*close)(bk_audio_player_sink_t *sink);                                              /*!< Close and release */
+    int (*check_param)(audio_sink_type_t sink_type, int rate, int bits, int ch);             /*!< Optional: check params before open, NULL means no restriction */
 } bk_audio_player_sink_ops_t;
 
 /** Opaque decoder instance; see bk_audio_player_decoder_ops_t for operations */
@@ -209,6 +214,23 @@ typedef struct audio_info_s
     uint32_t header_bytes;  /*!< Header size in bytes */
     double duration;        /*!< Duration in milliseconds */
 } audio_info_t;
+
+/**
+ * @brief Result of probing a media uri
+ *
+ * Filled by bk_audio_player_probe() without starting playback: only the
+ * container/codec header is parsed, no PCM is decoded.
+ */
+typedef struct
+{
+    audio_format_t format;          /*!< Detected container/codec type */
+    int            sample_rate;     /*!< Sample rate in Hz, 0 if unknown */
+    int            channel_number;  /*!< Channel count, 0 if unknown */
+    int            sample_bits;     /*!< Bits per sample, 0 if unknown */
+    int            duration_ms;     /*!< Duration in ms, 0 if unknown */
+    int            supported;       /*!< 1: this player can open the stream, 0: can not */
+    int            reason;          /*!< audio_player_error_code_t; AUDIO_PLAYER_OK when supported */
+} audio_probe_info_t;
 
 /**
  * @brief Audio decoder operations
@@ -243,6 +265,9 @@ typedef struct bk_audio_player_metadata_parser_ops
 /**
  * @brief Event handler function type
  *
+ * @note       Runs in the player task. Do not call player APIs inside it;
+ *             post the event to an app task and call them there.
+ *
  * @param event Event type, see audio_player_event_type_t
  * @param extra_info Extra information for the event
  * @param args User defined arguments
@@ -257,6 +282,24 @@ typedef struct
     int second;     /*!< Target second requested */
     int status;     /*!< Result code (AUDIO_PLAYER_OK on success) */
 } audio_player_seek_result_t;
+
+/**
+ * @brief Maximum uri length carried by audio_player_failure_info_t
+ */
+#define AUDIO_PLAYER_URI_MAX_LEN   128
+
+/**
+ * @brief Payload for AUDIO_PLAYER_EVENT_SONG_FAILURE
+ *
+ * extra_info of the event points to this structure. It is only valid inside
+ * the event handler callback; copy it if it must outlive the callback.
+ */
+typedef struct
+{
+    int  index;                         /*!< Music list index, -1 if unknown */
+    int  reason;                        /*!< audio_player_error_code_t */
+    char uri[AUDIO_PLAYER_URI_MAX_LEN]; /*!< Uri of the failed song */
+} audio_player_failure_info_t;
 
 /**
  * @brief Opaque handle for an audio player instance.
@@ -281,6 +324,15 @@ typedef aud_pa_ctrl_t bk_audio_player_pa_ctrl_t;
 #define DEFAULT_AUDIO_PLAYER_PA_CTRL() DEFAULT_AUD_PA_CTRL()
 
 /**
+ * @brief Policy applied when a track fails to play
+ */
+typedef enum
+{
+    AUDIO_PLAYER_FAILURE_STOP = 0,   /*!< Stop playback and return the error */
+    AUDIO_PLAYER_FAILURE_SKIP_NEXT,  /*!< Skip forward until a playable track is found */
+} audio_player_failure_policy_t;
+
+/**
  * @brief Audio player configuration structure
  *
  * This structure defines the configuration parameters for the audio player,
@@ -292,6 +344,7 @@ typedef struct
     int                              task_prio;      /*!< Priority for the player internal task; follows RTOS convention (e.g. BEKEN_DEFAULT_WORKER_PRIORITY) */
     audio_player_event_handler_func  event_handler;  /*!< Event handler callback function */
     void *                           args;           /*!< User defined arguments for the event handler function */
+    audio_player_failure_policy_t    failure_policy; /*!< What to do after a track fails */
 } bk_audio_player_cfg_t;
 
 /**
@@ -307,12 +360,14 @@ typedef struct
  * - User arguments: NULL (no user data)
  * - task_stack: AUDIO_PLAYER_DEFAULT_TASK_STACK
  * - task_prio: BEKEN_DEFAULT_WORKER_PRIORITY
+ * - failure_policy: AUDIO_PLAYER_FAILURE_STOP
  */
 #define DEFAULT_AUDIO_PLAYER_CONFIG() {             \
     .task_stack = AUDIO_PLAYER_DEFAULT_TASK_STACK,  \
     .task_prio = BEKEN_DEFAULT_WORKER_PRIORITY,     \
     .event_handler = NULL,                          \
     .args = NULL,                                   \
+    .failure_policy = AUDIO_PLAYER_FAILURE_STOP,    \
 }
 
 #ifdef __cplusplus

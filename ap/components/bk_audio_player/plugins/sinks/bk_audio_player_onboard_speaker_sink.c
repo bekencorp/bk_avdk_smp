@@ -39,10 +39,8 @@
  * v2 onboard speaker config keeps sample_rate/frame_size as per-dac-source
  * arrays and routes element->in from main_dac_source, so the player must keep
  * the bitmap / array index / runtime set_param all referring to the same
- * source. Manage it here in one place: change this to re-route the player. */
-#define PLAYER_SPK_DAC_SOURCE       AUD_DAC_SOURCE_A2DP
-#define PLAYER_SPK_DAC_SOURCE_BIT   (1 << PLAYER_SPK_DAC_SOURCE)
-
+ * source. A2DP does not support 8k, so 8k is routed to the CALL source. */
+static aud_dac_source_t play_dac_source = AUD_DAC_SOURCE_A2DP;
 
 static audio_element_handle_t onboard_spk = NULL, raw_write = NULL;
 static audio_pipeline_handle_t play_pipeline = NULL;
@@ -80,11 +78,13 @@ static bk_err_t play_pipeline_open(uint32_t samp_rate, uint8_t bits, uint8_t chl
 
     BK_LOGI(AUDIO_PLAYER_TAG, "step2: element init \n");
     onboard_speaker_stream_cfg_t onboard_spk_cfg = ONBOARD_SPEAKER_STREAM_CFG_DEFAULT();
+    /* A2DP rejects 8k during stream init, CALL handles 8k natively */
+    play_dac_source = (samp_rate == 8000) ? AUD_DAC_SOURCE_CALL : AUD_DAC_SOURCE_A2DP;
     onboard_spk_cfg.chl_num     = chl_num;
-    onboard_spk_cfg.dac_source_bitmap = PLAYER_SPK_DAC_SOURCE_BIT;
-    onboard_spk_cfg.main_dac_source   = PLAYER_SPK_DAC_SOURCE;
-    onboard_spk_cfg.sample_rate[onboard_spk_cfg.main_dac_source] = samp_rate;
-    onboard_spk_cfg.frame_size[onboard_spk_cfg.main_dac_source]  = samp_rate * chl_num * 2 * 20 / 1000;
+    onboard_spk_cfg.dac_source_bitmap = (1 << play_dac_source);
+    onboard_spk_cfg.main_dac_source   = play_dac_source;
+    onboard_spk_cfg.sample_rate[play_dac_source] = samp_rate;
+    onboard_spk_cfg.frame_size[play_dac_source]  = samp_rate * chl_num * 2 * 20 / 1000;
     onboard_spk_cfg.bits        = bits;
     onboard_spk_cfg.dig_gain    = gain_db;   /* apply initial digital gain (dB) at init */
 
@@ -283,7 +283,7 @@ static bk_err_t play_pipeline_change_frame_info(int rate, int ch, int bits)
 {
     BK_LOGI(AUDIO_PLAYER_TAG, "%s \n", __func__);
 
-    if (BK_OK != onboard_speaker_stream_set_param(onboard_spk, rate, bits, ch, PLAYER_SPK_DAC_SOURCE))
+    if (BK_OK != onboard_speaker_stream_set_param(onboard_spk, rate, bits, ch, play_dac_source))
     {
         BK_LOGE(AUDIO_PLAYER_TAG, "%s, change frame info fail, %d \n", __func__, __LINE__);
         return BK_FAIL;
@@ -535,12 +535,29 @@ static int device_sink_control(bk_audio_player_sink_t *sink, audio_sink_control_
     return ret;
 }
 
+static int device_sink_check_param(audio_sink_type_t sink_type, int rate, int bits, int ch)
+{
+    if (sink_type != AUDIO_SINK_DEVICE)
+    {
+        return AUDIO_PLAYER_INVALID;
+    }
+
+    /* PCM path processes int16 only, 1/2 channels; 8k is handled by CALL */
+    if ((bits != 16) || (rate <= 0) || ((ch != 1) && (ch != 2)))
+    {
+        return AUDIO_PLAYER_ERR;
+    }
+
+    return AUDIO_PLAYER_OK;
+}
+
 const bk_audio_player_sink_ops_t device_sink_ops =
 {
-    .open =    device_sink_open,
-    .write =   device_sink_write,
-    .control = device_sink_control,
-    .close =   device_sink_close,
+    .open =         device_sink_open,
+    .write =        device_sink_write,
+    .control =      device_sink_control,
+    .close =        device_sink_close,
+    .check_param =  device_sink_check_param,
 };
 
 /* Get onboard speaker sink operations structure */

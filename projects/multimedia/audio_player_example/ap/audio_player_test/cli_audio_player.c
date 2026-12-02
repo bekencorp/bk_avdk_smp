@@ -123,6 +123,18 @@ static int scan_media_files(bk_audio_player_handle_t handle, const char *path, i
     return AUDIO_PLAYER_OK;
 }
 
+/* Runs on the player task, so only record/report here. To decide the next
+ * action in the app, keep failure_policy STOP, copy extra_info and post it to
+ * an app task, then call next/stop there. Calling player APIs here deadlocks. */
+static void audio_player_event_handler(audio_player_event_type_t event, void *extra_info, void *args)
+{
+    if (event == AUDIO_PLAYER_EVENT_SONG_FAILURE && extra_info)
+    {
+        audio_player_failure_info_t *fail = (audio_player_failure_info_t *)extra_info;
+        LOGE("song failure, index:%d, reason:%d, uri:%s\n", fail->index, fail->reason, fail->uri);
+    }
+}
+
 /* Register default sources, sinks and decoders used by this example. */
 static int audio_player_register_default_plugins(bk_audio_player_handle_t handle)
 {
@@ -208,6 +220,9 @@ void cli_audio_player_cmd(char *pcWriteBuffer, int xWriteBufferLen, int argc, ch
     if (os_strcmp(argv[1], "init") == 0)
     {
         bk_audio_player_cfg_t cfg = DEFAULT_AUDIO_PLAYER_CONFIG();
+        cfg.event_handler  = audio_player_event_handler;
+        /* STOP: app decides after failure; SKIP_NEXT: library skips by itself */
+        cfg.failure_policy = AUDIO_PLAYER_FAILURE_SKIP_NEXT;
         ret = bk_audio_player_new(&s_player_handle, &cfg);
         if (ret == AUDIO_PLAYER_OK && s_player_handle)
         {
@@ -264,6 +279,20 @@ void cli_audio_player_cmd(char *pcWriteBuffer, int xWriteBufferLen, int argc, ch
             ret = AUDIO_PLAYER_NOT_INIT;
         }
     }
+    else if (os_strcmp(argv[1], "probe") == 0)
+    {
+        audio_probe_info_t info = {0};
+
+        if (argc > 2 && s_player_handle)
+        {
+            int probe_ret = bk_audio_player_probe(s_player_handle, argv[2], &info);
+            BK_LOGI(TAG, "probe ret:%d, format:%d, %dHz/%dch/%dbit, %dms, supported:%d\n",
+                    probe_ret, info.format, info.sample_rate, info.channel_number,
+                    info.sample_bits, info.duration_ms, info.supported);
+        }
+        /* Probe failure must not tear the player down: always report success. */
+        ret = AUDIO_PLAYER_OK;
+    }
     else if (os_strcmp(argv[1], "start") == 0)
     {
         ret = (s_player_handle ? bk_audio_player_start(s_player_handle) : AUDIO_PLAYER_NOT_INIT);
@@ -303,7 +332,7 @@ void cli_audio_player_cmd(char *pcWriteBuffer, int xWriteBufferLen, int argc, ch
     else if (os_strcmp(argv[1], "sd_scan") == 0)
     {
         char path[] = "/sd0";
-        ret = scan_media_files(s_player_handle, path, 1);
+        ret = scan_media_files(s_player_handle, path, 3);
     }
     else if (os_strcmp(argv[1], "sd_mount") == 0)
     {

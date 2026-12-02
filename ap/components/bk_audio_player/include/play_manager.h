@@ -42,6 +42,8 @@ struct bk_audio_player
 
     music_list_t *music_list;
     audio_player_mode_t play_mode;
+    audio_player_failure_policy_t failure_policy;
+    int skip_in_progress;   /* guard against nested skip dispatch from SONG_FAILURE */
     int cur_music_index;
     char *cur_url;
 

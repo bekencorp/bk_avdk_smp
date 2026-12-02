@@ -163,6 +163,38 @@ static int _play_sm_transfer_state(bk_audio_player_handle_t player, int new_stat
     return AUDIO_PLAYER_OK;
 }
 
+static int _setup_err_to_player_err(int ret)
+{
+    switch (ret)
+    {
+        case -1:
+            return AUDIO_PLAYER_INVALID;
+        case -2:
+            return AUDIO_PLAYER_ERR_FILE_NOT_FOUND;
+        case -3:
+        case -4:
+            return AUDIO_PLAYER_ERR_UNSUPPORTED_FORMAT;
+        case -5:
+            return AUDIO_PLAYER_ERR_DECODE;
+        case -6:
+            return AUDIO_PLAYER_NO_MEM;
+        case -7:
+            return AUDIO_PLAYER_ERR_DEVICE;
+        default:
+            return AUDIO_PLAYER_ERR;
+    }
+}
+
+static void _notify_song_failure(bk_audio_player_handle_t player, int reason)
+{
+    audio_player_failure_info_t failure;
+
+    failure.index = player->cur_music_index;
+    failure.reason = reason;
+    os_strlcpy(failure.uri, player->cur_url ? player->cur_url : "", sizeof(failure.uri));
+    bk_audio_player_notify(player, AUDIO_PLAYER_EVENT_SONG_FAILURE, &failure);
+}
+
 static int audio_pipeline_setup(bk_audio_player_handle_t player, char *url)
 {
     int ret;
@@ -309,7 +341,7 @@ out :
         buffer = NULL;
     }
 
-    return AUDIO_PLAYER_ERR;
+    return _setup_err_to_player_err(ret);
 }
 
 static void audio_pipeline_teardown(bk_audio_player_handle_t player)
@@ -497,6 +529,10 @@ _state_stoped:
             {
                 _play_sm_transfer_state(player, STATE_PLAYING);
                 BK_LOGI(AUDIO_PLAYER_TAG, "play_sm_play : play url=%s\n", info->url);
+            }
+            else
+            {
+                _notify_song_failure(player, ret);
             }
             break;
 
@@ -825,6 +861,8 @@ int play_sm_chunk(bk_audio_player_handle_t player)
     int len;
     int len2;
     int event = AUDIO_PLAYER_EVENT_LAST;
+    audio_player_failure_info_t failure;
+    void *event_info = NULL;
 
     //BK_LOGD(AUDIO_PLAYER_TAG, "play_sm_chunk\n");
 
@@ -944,6 +982,10 @@ int play_sm_chunk(bk_audio_player_handle_t player)
         BK_LOGE(AUDIO_PLAYER_TAG, "play_sm_chunk : codec return = %d\n", len);
         ret = CHUNK_CODEC_ERR;
         event = AUDIO_PLAYER_EVENT_SONG_FAILURE;
+        failure.index  = player->cur_music_index;
+        failure.reason = AUDIO_PLAYER_ERR_DECODE;
+        os_strlcpy(failure.uri, player->cur_url ? player->cur_url : "", sizeof(failure.uri));
+        event_info = &failure;
         if (player->seek_deferred_pending)
         {
             player->seek_deferred_status = AUDIO_PLAYER_ERR;
@@ -1055,6 +1097,10 @@ int play_sm_chunk(bk_audio_player_handle_t player)
             BK_LOGE(AUDIO_PLAYER_TAG, "play_sm_chunk : sink return = %d\n", len2);
             ret = CHUNK_SINK_ERR;
             event = AUDIO_PLAYER_EVENT_SONG_FAILURE;
+            failure.index = player->cur_music_index;
+            failure.reason = AUDIO_PLAYER_ERR_DEVICE;
+            os_strlcpy(failure.uri, player->cur_url ? player->cur_url : "", sizeof(failure.uri));
+            event_info = &failure;
         }
         else
         {
@@ -1072,7 +1118,7 @@ int play_sm_chunk(bk_audio_player_handle_t player)
 
     if (event != AUDIO_PLAYER_EVENT_LAST)
     {
-        bk_audio_player_notify(player, event, NULL);
+        bk_audio_player_notify(player, event, event_info);
     }
 
     return ret;

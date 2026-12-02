@@ -72,6 +72,52 @@ bk_audio_player_sink_t *audio_sink_open(bk_audio_player_handle_t player, audio_s
     return sink;
 }
 
+int audio_sink_check_param(bk_audio_player_handle_t player, audio_sink_type_t sink_type, int rate, int bits, int ch)
+{
+    list *llist;
+    bk_audio_player_sink_ops_t *ops;
+    int count;
+    int handled = 0;
+    int ret;
+    int i;
+
+    if (!player)
+    {
+        return AUDIO_PLAYER_ERR;
+    }
+
+    llist = audio_sinks_get(player);
+    if (!llist)
+    {
+        return AUDIO_PLAYER_ERR;
+    }
+
+    count = get_size(llist);
+    for (i = 0; i < count; i++)
+    {
+        ops = get_index(llist, i);
+        if (!ops || !ops->check_param)
+        {
+            continue;
+        }
+
+        ret = ops->check_param(sink_type, rate, bits, ch);
+        if (ret == AUDIO_PLAYER_OK)
+        {
+            return AUDIO_PLAYER_OK;
+        }
+
+        /* AUDIO_PLAYER_INVALID means this plugin does not handle sink_type */
+        if (ret != AUDIO_PLAYER_INVALID)
+        {
+            handled = 1;
+        }
+    }
+
+    /* no plugin covers sink_type: no restriction */
+    return handled ? AUDIO_PLAYER_ERR : AUDIO_PLAYER_OK;
+}
+
 int audio_sink_close(bk_audio_player_sink_t *sink)
 {
     int ret = AUDIO_PLAYER_OK;
