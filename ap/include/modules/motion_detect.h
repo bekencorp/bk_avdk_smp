@@ -29,6 +29,11 @@ typedef struct {
     uint32_t row_counts[MOTION_DETECT_REGION_COUNT];
     uint32_t col_counts[MOTION_DETECT_REGION_COUNT];
     uint32_t block_counts[MOTION_DETECT_BLOCK_COUNT];
+    /* Appended after the existing fields so their offsets stay unchanged.
+     * Changed pixels split by direction: a lighting/AE change moves nearly all
+     * of them the same way; real motion (or camera shake) is mixed. */
+    uint32_t pos_count;
+    uint32_t neg_count;
 } motion_detect_result_t;
 
 uint32_t motion_detect_get_count_buffer_size(uint32_t width, uint32_t height);
