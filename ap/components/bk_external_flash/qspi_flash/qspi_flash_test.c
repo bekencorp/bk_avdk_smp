@@ -1046,6 +1046,123 @@ static void cli_nand_range_loop(qspi_id_t id, int argc, char **argv)
 	os_free(rd);
 }
 
+/* ---- Exact-length (canary) test ----
+ *
+ * qspi_ll_io_read()/qspi_ll_io_write() move whole 32-bit words, so a byte count
+ * that is not a multiple of 4 used to be rounded up: a 1-byte bad-block marker
+ * or the 2-byte NAND id wrote up to 3 bytes past the caller buffer. The fix
+ * routes the tail (and any unaligned buffer) through a scratch word.
+ *
+ * This test reads into a buffer that has 0xA5 filler on both sides of the
+ * destination window and fails if a single filler byte changed. It covers the
+ * two short buffers the bug actually hit (1-byte OOB marker, 2-byte id) plus
+ * page reads at every awkward length across the 256-byte FIFO split, at all
+ * four destination alignments. Read-only, so it is safe on a mounted device.
+ *
+ * Only the read destination is checked: the write path over-reads its source by
+ * up to 3 bytes, and a source over-read cannot be observed with a guard buffer.
+ */
+#define NAND_CANARY_FILL        0xA5U
+#define NAND_CANARY_GUARD       16U
+#define NAND_CANARY_MAX_ALIGN   3U
+#define NAND_CANARY_MAX_LEN     257U
+
+typedef enum {
+	NAND_CANARY_PAGE_READ = 0,
+	NAND_CANARY_PAGE_READ_QUAD,
+	NAND_CANARY_READ_OOB,
+	NAND_CANARY_READ_ID,
+} nand_canary_op_t;
+
+static const char *nand_canary_op_name(nand_canary_op_t op)
+{
+	switch (op) {
+	case NAND_CANARY_PAGE_READ:      return "page_read";
+	case NAND_CANARY_PAGE_READ_QUAD: return "page_read_quad";
+	case NAND_CANARY_READ_OOB:       return "read_oob";
+	case NAND_CANARY_READ_ID:        return "read_id";
+	default:                         return "?";
+	}
+}
+
+static void nand_canary_case(qspi_id_t id, uint32_t page, nand_canary_op_t op,
+			     uint32_t len, uint32_t misalign,
+			     uint32_t *runs, uint32_t *fails)
+{
+	uint8_t buf[NAND_CANARY_GUARD + NAND_CANARY_MAX_ALIGN + NAND_CANARY_MAX_LEN + NAND_CANARY_GUARD];
+	uint8_t *dst = buf + NAND_CANARY_GUARD + misalign;
+	bk_err_t ret;
+
+	(*runs)++;
+	os_memset(buf, NAND_CANARY_FILL, sizeof(buf));
+
+	switch (op) {
+	case NAND_CANARY_PAGE_READ:
+		ret = bk_qspi_flash_nand_page_read(id, page, 0, dst, len);
+		break;
+	case NAND_CANARY_PAGE_READ_QUAD:
+		ret = bk_qspi_flash_nand_page_read_quad(id, page, 0, dst, len);
+		break;
+	case NAND_CANARY_READ_OOB:
+		ret = bk_qspi_flash_nand_read_oob(id, page, 0, dst, len);
+		break;
+	case NAND_CANARY_READ_ID:
+	default:
+		ret = bk_qspi_flash_nand_get_id(id, dst, len);
+		break;
+	}
+
+	if (ret != BK_OK) {
+		CLI_LOGE("canary %s len %u misalign %u: read failed (%d)\r\n",
+			 nand_canary_op_name(op), len, misalign, ret);
+		(*fails)++;
+		return;
+	}
+
+	/* Every byte outside [dst, dst + len) must still hold the fill value. */
+	for (uint32_t i = 0; i < sizeof(buf); i++) {
+		if ((&buf[i] >= dst) && (&buf[i] < dst + len)) {
+			continue;
+		}
+		if (buf[i] != NAND_CANARY_FILL) {
+			CLI_LOGE("canary %s len %u misalign %u: guard byte %u clobbered to 0x%02x\r\n",
+				 nand_canary_op_name(op), len, misalign, i, buf[i]);
+			(*fails)++;
+			return;
+		}
+	}
+}
+
+static void cli_nand_canary(qspi_id_t id, int argc, char **argv)
+{
+	/* Odd lengths, word lengths, and both sides of the 256-byte FIFO split. */
+	static const uint32_t lens[] = {
+		1, 2, 3, 5, 6, 7, 9, 15, 17, 31, 33, 63, 64, 65, 255, 256, 257
+	};
+	uint32_t page = (argc >= 3) ? os_strtoul(argv[2], NULL, 0) : 0;
+	uint32_t runs = 0;
+	uint32_t fails = 0;
+
+	CLI_LOGI("=== CANARY: exact-length read check on page %u ===\r\n", page);
+
+	for (uint32_t misalign = 0; misalign <= NAND_CANARY_MAX_ALIGN; misalign++) {
+		/* The two short buffers the original overrun hit. */
+		nand_canary_case(id, page, NAND_CANARY_READ_OOB, 1, misalign, &runs, &fails);
+		nand_canary_case(id, page, NAND_CANARY_READ_ID, 1, misalign, &runs, &fails);
+		nand_canary_case(id, page, NAND_CANARY_READ_ID, 2, misalign, &runs, &fails);
+
+		for (uint32_t i = 0; i < sizeof(lens) / sizeof(lens[0]); i++) {
+			nand_canary_case(id, page, NAND_CANARY_PAGE_READ, lens[i], misalign, &runs, &fails);
+#if (CONFIG_QSPI_LINE_MODE == 4)
+			nand_canary_case(id, page, NAND_CANARY_PAGE_READ_QUAD, lens[i], misalign, &runs, &fails);
+#endif
+		}
+	}
+
+	CLI_LOGI("canary: %u cases, %u failures\r\n", runs, fails);
+	CLI_LOGI("=== CANARY RESULT: %s ===\r\n", fails ? "FAIL" : "PASS");
+}
+
 static void cli_nand_usage(void)
 {
 	CLI_LOGI("qspi_nand init\r\n");
@@ -1060,6 +1177,7 @@ static void cli_nand_usage(void)
 	CLI_LOGI("qspi_nand page_read {page} {column} {len}\r\n");
 	CLI_LOGI("qspi_nand page_program_quad {page} {column} {pattern} {len}\r\n");
 	CLI_LOGI("qspi_nand page_read_quad {page} {column} {len}\r\n");
+	CLI_LOGI("qspi_nand canary [page] - Read into a guard-byte buffer and check nothing outside len was written\r\n");
 	CLI_LOGI("qspi_nand test_page {page} - Test erase/write/read on a page\r\n");
 	CLI_LOGI("qspi_nand page_test {page} - Single page erase/write/read verify\r\n");
 	CLI_LOGI("qspi_nand block_test {block} - Full block erase/write/read verify\r\n");
@@ -1248,6 +1366,9 @@ static void cli_qspi_nand_cmd(char *pcWriteBuffer, int xWriteBufferLen, int argc
 			CLI_LOGE("page read quad failed: %d\r\n", ret);
 		}
 		os_free(buffer);
+	} else if (os_strcmp(subcmd, "canary") == 0) {
+		if (!s_nand_initialized) { CLI_LOGE("not initialized\r\n"); return; }
+		cli_nand_canary(qspi_id, argc, argv);
 	} else if (os_strcmp(subcmd, "page_test") == 0) {
 		if (!s_nand_initialized) { CLI_LOGE("not initialized\r\n"); return; }
 		if (argc < 3) { CLI_LOGI("Usage: qspi_nand page_test <page>\r\n"); return; }

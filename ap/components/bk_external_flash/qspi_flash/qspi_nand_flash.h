@@ -96,6 +96,12 @@ extern "C" {
 #define NAND_DEFAULT_TIMEOUT_MS      100U
 #define NAND_ERASE_TIMEOUT_MS        3000U
 
+/* Fixed pre-delays for page read/program/erase; the OIP poll still bounds the
+ * wait, so a short value is safe. */
+#define NAND_PAGE_READ_T_R_US        25U
+#define NAND_PAGE_PROGRAM_T_PROG_US  250U
+#define NAND_BLOCK_ERASE_T_BERS_US   2000U
+
 /* No per-part JEDEC ID constants live here: the expected ID belongs to the
  * device descriptor registry (qspi_nand_dev_t.id), and bk_qspi_nand_dev()
  * returns whichever part init actually probed. Hardcoding one vendor's ID here

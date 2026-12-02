@@ -224,7 +224,17 @@ bk_err_t bk_qspi_flash_init(qspi_id_t id)
 
 	bk_qspi_flash_set_protect_none(id);
 
+	/* Quad line mode has no single-wire fallback: every NAND access uses
+	 * 6Bh/32h, so a failed QE would silently corrupt the volume. */
+#if (CONFIG_QSPI_LINE_MODE == 4)
+	bk_err_t quad_ret = bk_qspi_flash_quad_enable(id);
+	if (quad_ret != BK_OK) {
+		QSPI_LOGE("quad enable failed (%d), line mode 4 requires QE\r\n", quad_ret);
+		return quad_ret;
+	}
+#else
 	bk_qspi_flash_quad_enable(id);
+#endif
 
 	return BK_OK;
 }
@@ -409,6 +419,8 @@ static bk_err_t nand_block_erase_internal(qspi_id_t id, uint32_t block)
 	cmd.addr_wire_mode = QSPI_1WIRE;
 
 	BK_RETURN_ON_ERR(bk_qspi_command(id, &cmd));
+	/* tBERS pre-delay: stop polling every 50us during the erase. */
+	bk_delay_us(NAND_BLOCK_ERASE_T_BERS_US);
 
 	uint8_t status = 0;
 	BK_RETURN_ON_ERR(nand_wait_ready_with_status_ms(id, NAND_ERASE_TIMEOUT_MS, &status));
@@ -434,6 +446,8 @@ static bk_err_t nand_page_data_read_to_buffer(qspi_id_t id, uint32_t page)
 	cmd.addr_wire_mode = QSPI_1WIRE;
 
 	BK_RETURN_ON_ERR(bk_qspi_command(id, &cmd));
+	/* The 13h load used for read-modify-write / OOB must wait tR as well. */
+	bk_delay_us(NAND_PAGE_READ_T_R_US);
 	return nand_wait_ready_internal(id);
 }
 
@@ -459,11 +473,15 @@ static bk_err_t nand_program_load_internal(qspi_id_t id, uint32_t column, const 
 		uint32_t chunk = len > QSPI_FIFO_LEN_MAX ? QSPI_FIFO_LEN_MAX : len;
 		qspi_cmd_t cmd = {0};
 
-		if (!first) {
-			BK_RETURN_ON_ERR(nand_write_enable_internal(id));
+		/* One 06h per page: WEL is only cleared by 10h PROGRAM EXECUTE, so the
+		 * 84h loads that follow share the same write enable. */
+		const void *src = buf;
+		if ((((uintptr_t)buf) & 3U) || (chunk & 3U)) {
+			/* The FIFO is accessed 32 bits at a time, so only an unaligned
+			 * source needs the bounce buffer. */
+			os_memcpy(temp_buf, buf, chunk);
+			src = temp_buf;
 		}
-
-		os_memcpy(temp_buf, buf, chunk);
 
 		cmd.device = QSPI_FLASH;
 		cmd.data_wire_mode = QSPI_1WIRE;
@@ -476,7 +494,7 @@ static bk_err_t nand_program_load_internal(qspi_id_t id, uint32_t column, const 
 		cmd.dummy_cycle = 0;
 		cmd.data_len = chunk;
 
-		BK_RETURN_ON_ERR(bk_qspi_write(id, temp_buf, chunk));
+		BK_RETURN_ON_ERR(bk_qspi_write(id, src, chunk));
 		BK_RETURN_ON_ERR(bk_qspi_command(id, &cmd));
 
 		buf += chunk;
@@ -520,6 +538,8 @@ static bk_err_t nand_page_program_internal(qspi_id_t id, uint32_t page, uint32_t
 	cmd.addr_len = NAND_ADDR_LEN_ROW;
 	cmd.addr_wire_mode = QSPI_1WIRE;
 	BK_RETURN_ON_ERR(bk_qspi_command(id, &cmd));
+	/* tPROG pre-delay: cut the status polls down to one or two. */
+	bk_delay_us(NAND_PAGE_PROGRAM_T_PROG_US);
 
 	uint8_t status = 0;
 	BK_RETURN_ON_ERR(nand_wait_ready_with_status(id, &status));
@@ -550,6 +570,9 @@ static bk_err_t nand_page_read_internal(qspi_id_t id, uint32_t page, uint32_t co
 	cmd.addr_wire_mode = QSPI_1WIRE;
 
 	BK_RETURN_ON_ERR(bk_qspi_command(id, &cmd));
+	/* tR pre-delay: cover most of the array-to-cache time so the first
+	 * status poll is not a guaranteed failure. */
+	bk_delay_us(NAND_PAGE_READ_T_R_US);
 	uint8_t rd_status = 0;
 	BK_RETURN_ON_ERR(nand_wait_ready_with_status(id, &rd_status));
 	BK_RETURN_ON_ERR(nand_ecc_status_check(rd_status));
@@ -592,11 +615,12 @@ static bk_err_t nand_program_load_quad_internal(qspi_id_t id, uint32_t column, c
 		uint32_t chunk = len > QSPI_FIFO_LEN_MAX ? QSPI_FIFO_LEN_MAX : len;
 		qspi_cmd_t cmd = {0};
 
-		if (!first) {
-			BK_RETURN_ON_ERR(nand_write_enable_internal(id));
+		/* One 06h per page, shared by every 32h/34h load of this page. */
+		const void *src = buf;
+		if ((((uintptr_t)buf) & 3U) || (chunk & 3U)) {
+			os_memcpy(temp_buf, buf, chunk);
+			src = temp_buf;
 		}
-
-		os_memcpy(temp_buf, buf, chunk);
 
 		cmd.device = QSPI_FLASH;
 		cmd.work_mode = INDIRECT_MODE;
@@ -608,7 +632,7 @@ static bk_err_t nand_program_load_quad_internal(qspi_id_t id, uint32_t column, c
 		cmd.addr_wire_mode = QSPI_1WIRE;
 		cmd.data_len = chunk;
 
-		BK_RETURN_ON_ERR(bk_qspi_write(id, temp_buf, chunk));
+		BK_RETURN_ON_ERR(bk_qspi_write(id, src, chunk));
 		BK_RETURN_ON_ERR(bk_qspi_command(id, &cmd));
 
 		buf += chunk;
@@ -648,6 +672,8 @@ static bk_err_t nand_page_program_quad_internal(qspi_id_t id, uint32_t page, uin
 	cmd.addr_len = NAND_ADDR_LEN_ROW;
 	cmd.addr_wire_mode = QSPI_1WIRE;
 	BK_RETURN_ON_ERR(bk_qspi_command(id, &cmd));
+	/* tPROG pre-delay: cut the status polls down to one or two. */
+	bk_delay_us(NAND_PAGE_PROGRAM_T_PROG_US);
 
 	uint8_t status = 0;
 	BK_RETURN_ON_ERR(nand_wait_ready_with_status(id, &status));
@@ -678,6 +704,9 @@ static bk_err_t nand_page_read_quad_internal(qspi_id_t id, uint32_t page, uint32
 	cmd.addr_wire_mode = QSPI_1WIRE;
 
 	BK_RETURN_ON_ERR(bk_qspi_command(id, &cmd));
+	/* tR pre-delay: cover most of the array-to-cache time so the first
+	 * status poll is not a guaranteed failure. */
+	bk_delay_us(NAND_PAGE_READ_T_R_US);
 	uint8_t rd_status = 0;
 	BK_RETURN_ON_ERR(nand_wait_ready_with_status(id, &rd_status));
 	BK_RETURN_ON_ERR(nand_ecc_status_check(rd_status));
@@ -761,6 +790,8 @@ static bk_err_t nand_oob_program_internal(qspi_id_t id, uint32_t page, uint32_t 
 	cmd.addr_len = NAND_ADDR_LEN_ROW;
 	cmd.addr_wire_mode = QSPI_1WIRE;
 	BK_RETURN_ON_ERR(bk_qspi_command(id, &cmd));
+	/* tPROG pre-delay: cut the status polls down to one or two. */
+	bk_delay_us(NAND_PAGE_PROGRAM_T_PROG_US);
 
 	uint8_t status = 0;
 	BK_RETURN_ON_ERR(nand_wait_ready_with_status(id, &status));
