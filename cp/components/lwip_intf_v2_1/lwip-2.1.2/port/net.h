@@ -27,6 +27,7 @@ extern uint32_t sta_ip_is_start(void);
 extern void *net_get_sta_handle(void);
 extern void *net_get_uap_handle(void);
 extern int net_wlan_remove_netif(uint8_t *mac);
+extern int net_wlan_unbind_netif(uint8_t *mac);
 extern int net_get_if_macaddr(void *macaddr, void *intrfc_handle);
 extern int net_get_if_addr(struct wlan_ip_config *addr, void *intrfc_handle);
 extern void ip_address_set(int iface, int dhcp, char *ip, char *mask, char*gw, char*dns);

@@ -221,36 +221,15 @@ void net_ipv6stack_init(struct netif *netif)
 }
 #endif /* CONFIG_IPV6 */
 
+int net_wlan_add_netif(uint8_t *mac);
+static err_t net_wlan_add_iface(struct iface *wlan_if, void *vif);
+
 void net_wlan_init(void)
 {
-	static int wlan_init_done = 0;
-	int ret;
-
-	if (!wlan_init_done) {
-		net_ipv4stack_init();
-        ip_addr_set_ip4_u32(&g_mlan.ipaddr,INADDR_ANY);
-		ret = netifapi_netif_add(&g_mlan.netif,ip_2_ip4(&g_mlan.ipaddr),
-					 ip_2_ip4(&g_mlan.ipaddr), ip_2_ip4(&g_mlan.ipaddr), NULL,
-					 lwip_netif_init, tcpip_input);
-		if (ret) {
-			/*FIXME: Handle the error case cleanly */
-			LWIP_LOGE("sta netif add failed");
-		}
-#ifdef CONFIG_IPV6
-		net_ipv6stack_init(&g_mlan.netif);
-#endif /* CONFIG_IPV6 */
-
-		ret = netifapi_netif_add(&g_uap.netif, ip_2_ip4(&g_uap.ipaddr),
-					 ip_2_ip4(&g_uap.ipaddr), ip_2_ip4(&g_uap.ipaddr), NULL,
-					 lwip_netif_uap_init, tcpip_input);
-		if (ret) {
-			/*FIXME: Handle the error case cleanly */
-			LWIP_LOGE("ap netif add failed");
-		}
-		wlan_init_done = 1;
-	}
-
-	return;
+	/* The fixed netifs exist for the whole runtime; their vifs are only
+	 * created later, when sta/ap/p2p actually starts. */
+	net_wlan_add_iface(&g_mlan, NULL);
+	net_wlan_add_iface(&g_uap, NULL);
 }
 
 void net_set_sta_ipup_callback(void *fn)
@@ -1547,109 +1526,143 @@ void net_wlan_initial(void)
 extern bool mac_vif_mgmt_interface_is_configured_for_p2p(void *vif);
 #endif
 
-int net_wlan_add_netif(uint8_t *mac)
+/* Map a vif to its netif: the vif type + p2p flag is authoritative, the MAC
+ * alone cannot tell an infra sta vif from a p2p one. */
+static struct iface *net_wlan_iface_by_vif(void *vif, bool *is_p2p)
 {
-	struct iface *wlan_if = NULL;
-	netif_if_t netif_if;
-	void *vif = NULL;
-	int vifid = 0;
+	netif_if_t type = wifi_netif_vif_to_netif_type(vif);
+
+	if (type == NETIF_IF_INVALID)
+		return NULL;
 #if CONFIG_P2P
-	bool p2p;
+	if (mac_vif_mgmt_interface_is_configured_for_p2p(vif)) {
+		if (is_p2p)
+			*is_p2p = true;
+		return (type == NETIF_IF_AP) ? &g_p2p_go : &g_p2p_gc;
+	}
 #endif
+	if (is_p2p)
+		*is_p2p = false;
+	return (type == NETIF_IF_AP) ? &g_uap : &g_mlan;
+}
+
+/* Add the netif only once, then only refresh the vif binding, because p2p
+ * vifs are recreated on every enable/disable. */
+static err_t net_wlan_add_iface(struct iface *wlan_if, void *vif)
+{
+	struct netif *n;
 	err_t err;
 
-	vifid = wifi_netif_mac_to_vifid(mac);
-	vif = wifi_netif_mac_to_vif(mac);
-	netif_if = wifi_netif_vif_to_netif_type(vif);
-#if CONFIG_P2P
-	p2p = mac_vif_mgmt_interface_is_configured_for_p2p(vif);
-#endif
-	if (netif_if == NETIF_IF_AP) {
-#if CONFIG_P2P
-		wlan_if = p2p ? &g_p2p_go : &g_uap;
-#else
-		wlan_if = &g_uap;
-#endif
-	} else if (netif_if == NETIF_IF_STA) {
-#if CONFIG_P2P
-		wlan_if = p2p ? &g_p2p_gc : &g_mlan;
-#else
-		wlan_if = &g_mlan;
-#endif
-	} else {
-		LWIP_LOGE("unknown netif(%d)\n", netif_if);
-		return ERR_ARG;
-	}
+	for (n = netif_list; n != NULL; n = n->next) {
+		if (n != &wlan_if->netif)
+			continue;
+		wlan_if->netif.state = vif;
+		if (vif) {
+			u8 *vif_mac = wifi_netif_vif_to_mac(vif);
 
-	/* Guard against re-adding a netif that is still linked in netif_list:
-	 * netif_add()'s unique-number loop would otherwise spin forever (the
-	 * "netif already added" LWIP_ASSERT is compiled out in release). */
-	{
-		struct netif *n;
-		for (n = netif_list; n != NULL; n = n->next) {
-			if (n == &wlan_if->netif) {
-				LWIP_LOGI("netif vif%d already added, re-add\n", vifid);
-				netifapi_netif_remove(&wlan_if->netif);
-				wlan_if->netif.state = NULL;
-				break;
-			}
+			wifi_netif_set_vif_private_data(vif, &wlan_if->netif);
+			if (vif_mac)
+				memcpy(wlan_if->netif.hwaddr, vif_mac, ETH_ALEN);
 		}
+		LWIP_LOGI("netif vif%d already added, refresh\n",
+		          wifi_netif_vif_to_vifid(vif));
+		return ERR_OK;
 	}
 
 	ip_addr_set_ip4_u32(&wlan_if->ipaddr, INADDR_ANY);
 	err = netifapi_netif_add(&wlan_if->netif,
-		ip_2_ip4(&wlan_if->ipaddr),
-		ip_2_ip4(&wlan_if->ipaddr),
-		ip_2_ip4(&wlan_if->ipaddr),
-		vif,
-		wlanif_init,
-		tcpip_input);
+		ip_2_ip4(&wlan_if->ipaddr), ip_2_ip4(&wlan_if->ipaddr),
+		ip_2_ip4(&wlan_if->ipaddr), vif, wlanif_init, tcpip_input);
 	if (err) {
 		LWIP_LOGE("net_wlan_add_netif failed(%d)\n", err);
 		return err;
-	} else {
-		wifi_netif_set_vif_private_data(vif, &wlan_if->netif);
-#if CONFIG_IPV6
-		if (netif_if == NETIF_IF_STA) {
-			netif_create_ip6_linklocal_address(&wlan_if->netif, 1);
-			netif_set_ip6_autoconfig_enabled(&wlan_if->netif, 1);
-		}
-#endif
 	}
-
-	LWIP_LOGV("add vif%d\n", vifid);
+	wifi_netif_set_vif_private_data(vif, &wlan_if->netif);
+#if CONFIG_IPV6
+	if (wlan_if == &g_mlan) {
+		netif_create_ip6_linklocal_address(&wlan_if->netif, 1);
+		netif_set_ip6_autoconfig_enabled(&wlan_if->netif, 1);
+	}
+#endif
+	LWIP_LOGV("add vif%d\n", wifi_netif_vif_to_vifid(vif));
 	return ERR_OK;
 }
 
+int net_wlan_add_netif(uint8_t *mac)
+{
+	struct iface *wlan_if;
+	void *vif = wifi_netif_mac_to_vif(mac);
+
+	/* Called after the role vif is created (sta/ap enable, vif recreate). */
+	if (!vif)
+		return ERR_ARG;
+
+	wlan_if = net_wlan_iface_by_vif(vif, NULL);
+	if (!wlan_if) {
+		LWIP_LOGE("unknown netif\r\n");
+		return ERR_ARG;
+	}
+	return net_wlan_add_iface(wlan_if, vif);
+}
+
+/* Remove a dynamic (p2p) netif.  The fixed sta/ap netifs stay linked for the
+ * whole runtime and must be unbound with net_wlan_unbind_netif() instead. */
 int net_wlan_remove_netif(uint8_t *mac)
 {
-	struct netif *netif = NULL;
-	void *vif;
+	void *vif = wifi_netif_mac_to_vif(mac);
+	struct iface *wlan_if;
+	bool is_p2p = false;
 	err_t err;
-	int vifid;
 
-	vifid = wifi_netif_mac_to_vifid(mac);
-	vif = wifi_netif_mac_to_vif(mac);
-	if (!vif) {
-		LWIP_LOGE("remove netif, vif%d not found\n", vifid);
+	if (!vif)
+		return ERR_ARG;
+
+	wlan_if = net_wlan_iface_by_vif(vif, &is_p2p);
+	if (!wlan_if || !is_p2p) {
+		LWIP_LOGD("remove netif, vif%d is not a p2p netif\n",
+		          wifi_netif_vif_to_vifid(vif));
 		return ERR_ARG;
 	}
 
-	netif = (struct netif *)wifi_netif_get_vif_private_data(vif);
-	if (!netif) {
-		LWIP_LOGE("remove netif, netif is null\n");
-		return ERR_ARG;
-	}
-
-	err = netifapi_netif_remove(netif);
+	err = netifapi_netif_remove(&wlan_if->netif);
 	if (err != ERR_OK) {
 		LWIP_LOGE("remove netif, failed(%d)\n", err);
 		return err;
-	} else {
-		netif->state = NULL;
+	}
+	wlan_if->netif.state = NULL;
+	wifi_netif_set_vif_private_data(vif, NULL);
+	LWIP_LOGD("remove vif%d\n", wifi_netif_vif_to_vifid(vif));
+	return ERR_OK;
+}
+
+/* Unbind the netif from the vif which is about to be destroyed: p2p netifs are
+ * dynamic and get removed, fixed sta/ap netifs only lose the binding. */
+int net_wlan_unbind_netif(uint8_t *mac)
+{
+	void *vif = wifi_netif_mac_to_vif(mac);
+	struct iface *wlan_if;
+	bool is_p2p = false;
+
+	if (!vif) {
+		/* ERR_ARG is also the "already cleaned up" answer expected by
+		 * the callers, keep it out of the error log. */
+		LWIP_LOGD("unbind netif, vif%d not found\n",
+		          wifi_netif_mac_to_vifid(mac));
+		return ERR_ARG;
 	}
 
-	LWIP_LOGD("remove vif%d\n", vifid);
+	wlan_if = net_wlan_iface_by_vif(vif, &is_p2p);
+	if (!wlan_if) {
+		LWIP_LOGE("unknown netif\r\n");
+		return ERR_ARG;
+	}
+
+	if (is_p2p)
+		return net_wlan_remove_netif(mac);
+
+	wlan_if->netif.state = NULL;
+	wifi_netif_set_vif_private_data(vif, NULL);
+	LWIP_LOGD("keep fixed netif for vif%d\n", wifi_netif_vif_to_vifid(vif));
 	return ERR_OK;
 }
 
