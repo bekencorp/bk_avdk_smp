@@ -21,7 +21,7 @@
 #define PM_HIGHEST_CPU_FREQ                     (CONFIG_PM_CPU_FRQ_HIGHEST)
 #define PM_CPU_FRQ_NONE                         (-1)
 
-static int8_t s_pm_cpu_freq[PM_DEV_ID_MAX] = {0};
+static int8_t s_pm_cpu_freq[PM_DEV_ID_MAX] = {[0 ... PM_DEV_ID_MAX - 1] = PM_CPU_FRQ_NONE};
 static pm_cpu_freq_e s_pm_current_cpu_freq = PM_CPU_FRQ_DEFAULT;
 
 typedef struct
@@ -151,20 +151,36 @@ __IRAM_SEC bk_err_t bk_pm_module_vote_cpu_freq(pm_dev_id_e module, pm_cpu_freq_e
 		s_pm_cpu_freq[module] = PM_CPU_FRQ_HIGHEST;
 	}
 
-	/*dpd need cpu freq 120M, when dpd calibration, it force dpd need cpu freq, if dpd cali finish, restore it*/
-	if(((module == PM_DEV_ID_PHY_DPD_CALI)&&(vote_freq != PM_CPU_FRQ_NONE))||((module == PM_DEV_ID_BTDM)&&(vote_freq != PM_CPU_FRQ_NONE)))
+	/*dpd need cpu freq 120M, when dpd calibration, it force dpd need cpu freq, if dpd cali finish, restore it.
+	  when both dpd and btdm cali are valid, the btdm voted cpu freq takes precedence;
+	  when only dpd is valid, keep the dpd voted cpu freq;
+	  when both are invalid, use the highest cpu freq in votes cpu freq(original flow)*/
+	if (s_pm_cpu_freq[PM_DEV_ID_BTDM] != PM_CPU_FRQ_NONE)
 	{
-		freq_max = vote_freq;
+		/*btdm cali is valid(dpd maybe valid too): the btdm voted cpu freq takes precedence*/
+		freq_max = s_pm_cpu_freq[PM_DEV_ID_BTDM];
+	}
+	else if (s_pm_cpu_freq[PM_DEV_ID_PHY_DPD_CALI] != PM_CPU_FRQ_NONE)
+	{
+		/*dpd cali is valid and btdm is invalid: keep the dpd voted cpu freq*/
+		freq_max = s_pm_cpu_freq[PM_DEV_ID_PHY_DPD_CALI];
 	}
 	else
 	{
 		//when dpd cali finish, it will use the highest cpu freq in votes cpu freq.
-		if(freq_max == PM_CPU_FRQ_HIGHEST)
-		{
-			freq_max = PM_HIGHEST_CPU_FREQ;
-		}
+	}
+	/*the stored vote of PM_CPU_FRQ_HIGHEST is the enum value, convert it to the real freq*/
+	if (freq_max == PM_CPU_FRQ_HIGHEST)
+	{
+		freq_max = PM_HIGHEST_CPU_FREQ;
 	}
 	/*updete the current cpu frequency*/
+	if (freq_max == PM_CPU_FRQ_NONE)
+	{
+		/*no module has voted a real cpu freq yet: keep the current cpu freq*/
+		GLOBAL_INT_RESTORE();
+		return BK_OK;
+	}
 	if (s_pm_current_cpu_freq == freq_max)
 	{
 		GLOBAL_INT_RESTORE();
