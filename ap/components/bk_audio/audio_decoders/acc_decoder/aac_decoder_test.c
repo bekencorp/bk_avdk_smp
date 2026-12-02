@@ -24,7 +24,7 @@
 
 #if (CONFIG_ADK_ONBOARD_MIC_STREAM && CONFIG_ADK_AAC_ENCODER && CONFIG_ADK_UART_STREAM)
 #include <components/bk_audio/audio_encoders/aac_encoder.h>
-#include <components/bk_audio/audio_streams/onboard_mic_stream.h>
+#include <components/bk_audio/audio_streams/onboard_mic_stream_v2.h>
 #include <components/bk_audio/audio_streams/uart_stream.h>
 #endif
 

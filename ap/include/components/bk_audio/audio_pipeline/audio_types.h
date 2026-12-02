@@ -48,7 +48,6 @@ typedef enum
     MIC_TYPE_INVALID = 0,
     MIC_TYPE_ONBOARD = 1,
     MIC_TYPE_UAC,
-    MIC_TYPE_ONBOARD_DUAL_DMIC_MIC,
 } mic_type_t;
 
 /**************** audio interface speaker ****************/

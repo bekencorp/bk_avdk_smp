@@ -27,12 +27,12 @@ extern "C" {
  */
 typedef struct
 {
-    int                     buf_sz;         /*!< Element Buffer size */
-    int                     out_block_size; /*!< Size of output block */
-    int                     out_block_num;  /*!< Number of output block */
-    int                     task_stack;     /*!< Task stack size */
-    int                     task_core;      /*!< Task running in core (0 or 1) */
-    int                     task_prio;      /*!< Task priority (based on freeRTOS priority) */
+    int   buf_sz;         /*!< Element Buffer size */
+    int   out_block_size; /*!< Size of output block */
+    int   out_block_num;  /*!< Number of output block */
+    int   task_stack;     /*!< Task stack size */
+    int   task_core;      /*!< Task running in core (0 or 1) */
+    int   task_prio;      /*!< Task priority (based on freeRTOS priority) */
 } wav_decoder_cfg_t;
 
 #define WAV_DECODER_TASK_STACK          (1 * 1024)
@@ -40,21 +40,21 @@ typedef struct
 #define WAV_DECODER_TASK_PRIO           (5)
 #define WAV_DECODER_BUFFER_SIZE         (160)
 #define WAV_DECODER_OUT_BLOCK_SIZE      (320)
-#define WAV_DECODER_OUT_BLOCK_NUM       (1)
+#define WAV_DECODER_OUT_BLOCK_NUM       (4)
 
-#define DEFAULT_WAV_DECODER_CONFIG() {                 \
-    .buf_sz             = WAV_DECODER_BUFFER_SIZE,     \
-    .out_block_size     = WAV_DECODER_OUT_BLOCK_SIZE,  \
-    .out_block_num      = WAV_DECODER_OUT_BLOCK_NUM,   \
-    .task_stack         = WAV_DECODER_TASK_STACK,      \
-    .task_core          = WAV_DECODER_TASK_CORE,        \
-    .task_prio          = WAV_DECODER_TASK_PRIO,       \
+#define DEFAULT_WAV_DECODER_CONFIG() {              \
+    .buf_sz          = WAV_DECODER_BUFFER_SIZE,     \
+    .out_block_size  = WAV_DECODER_OUT_BLOCK_SIZE,  \
+    .out_block_num   = WAV_DECODER_OUT_BLOCK_NUM,   \
+    .task_stack      = WAV_DECODER_TASK_STACK,      \
+    .task_core       = WAV_DECODER_TASK_CORE,       \
+    .task_prio       = WAV_DECODER_TASK_PRIO,       \
 }
 
 /**
  * @brief      Create a WAV decoder of Audio Element to decode incoming data using WAV format
  *
- * @param[in]      config  The configuration
+ * @param[in]  config  The configuration
  *
  * @return     The audio element handle
  *                 - Not NULL: success

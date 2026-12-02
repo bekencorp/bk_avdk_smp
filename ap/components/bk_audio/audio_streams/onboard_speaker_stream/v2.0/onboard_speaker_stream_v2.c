@@ -180,6 +180,7 @@ typedef struct onboard_speaker_stream
     uint8_t                  bits;                          /**< Bit wide (8, 16, 24, 32 bits) */
     aud_clk_t                clk_src;                       /**< audio clock: XTAL(26MHz)/APLL */
     bool                     is_open;                       /**< speaker enable, true: enable, false: disable */
+    bool                     resume_pending;                /**< last close was a pause: next open continues the same stream */
     uint32_t                 frame_size[AUD_DAC_SOURCE_MAX];/**< size of one frame speaker data, the size
                                                                         when AUD_DAC_CHL_L_ENABLE mode, the size must bean integer multiple of two bytes
                                                                         when AUD_DAC_CHL_LR_ENABLE mode, the size must bean integer multiple of four bytes */
@@ -1510,6 +1511,8 @@ static bk_err_t _onboard_speaker_open(audio_element_handle_t self)
         return BK_OK;
     }
 
+    bool resuming = onboard_spk->resume_pending;
+    onboard_spk->resume_pending = false;
     /* set read data timeout */
     audio_element_set_input_timeout(self, 0);   // 2000, 15 / portTICK_RATE_MS
 
@@ -1526,22 +1529,23 @@ static bk_err_t _onboard_speaker_open(audio_element_handle_t self)
 
             if (0xff != onboard_spk->spk_dma_id[i])
             {
-                /* First start / PM path: DMA was stopped, clear stale samples */
-                if (!open_cnt)
+                if (!resuming)
                 {
                     ring_buffer_clear(&gl_onboard_speaker->spk_rb[i]);
-                }
 
-                free_size = ring_buffer_get_free_size(&gl_onboard_speaker->spk_rb[i]);
-                if (free_size)
-                {
-                    uint8_t *temp_data = (uint8_t *)audio_malloc(free_size - DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL);
-                    AUDIO_MEM_CHECK(TAG, temp_data, return BK_FAIL);
-                    os_memset(temp_data, 0x00, free_size - DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL);
-                    ring_buffer_write(&gl_onboard_speaker->spk_rb[i], temp_data,
-                                      free_size - DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL);
-                    audio_free(temp_data);
-                    temp_data = NULL;
+                    free_size = ring_buffer_get_free_size(&gl_onboard_speaker->spk_rb[i]);
+                    if (free_size > DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL)
+                    {
+                        uint32_t remain = free_size - DMA_CARRY_SPK_RINGBUF_SAFE_INTERVAL;
+                        uint8_t zero_buf[128] = {0};
+
+                        while (remain)
+                        {
+                            uint32_t chunk = remain > sizeof(zero_buf) ? sizeof(zero_buf) : remain;
+                            ring_buffer_write(&gl_onboard_speaker->spk_rb[i], zero_buf, chunk);
+                            remain -= chunk;
+                        }
+                    }
                 }
 
                 if (!open_cnt)
@@ -2560,6 +2564,8 @@ static bk_err_t _onboard_speaker_close(audio_element_handle_t self)
     bk_err_t ret;
 
     onboard_speaker_stream_t *onboard_spk = (onboard_speaker_stream_t *)audio_element_getdata(self);
+
+    onboard_spk->resume_pending = (AEL_STATE_PAUSED == audio_element_get_state(self));
 
     for(i = 0; i < AUD_DAC_SOURCE_MAX; i++)
     {

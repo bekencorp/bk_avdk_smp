@@ -172,14 +172,10 @@ void cli_player_test_cmd(char *pcWriteBuffer, int xWriteBufferLen, int argc, cha
         }
 
         bk_player_cfg_t player_cfg = DEFAULT_PLAYER_WITH_PLAYBACK_CONFIG();
-        #if CONFIG_ADK_ONBOARD_SPEAKER_STREAM_V2
         for(uint32_t i = 0; i < AUD_DAC_SOURCE_MAX; i++)
         {
             player_cfg.spk_cfg.onboard_spk_cfg.sample_rate[i] = 8000;
         }
-        #else
-        player_cfg.spk_cfg.onboard_spk_cfg.sample_rate = 8000;
-        #endif
         player_cfg.args = NULL;
         if (os_strcmp(argv[2], "0") == 0)
         {

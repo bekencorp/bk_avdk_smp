@@ -17,9 +17,7 @@
 #include <components/bk_audio/audio_pipeline/audio_thread.h>
 #include <components/bk_audio/audio_pipeline/rb_port.h>
 #include <components/bk_audio/audio_streams/raw_stream.h>
-#if CONFIG_ADK_ONBOARD_MIC_STREAM_V1
-#include <components/bk_audio/audio_streams/onboard_mic_stream.h>
-#elif CONFIG_ADK_ONBOARD_MIC_STREAM_V2
+#if CONFIG_ADK_ONBOARD_MIC_STREAM_V2
 #include <components/bk_audio/audio_streams/onboard_mic_stream_v2.h>
 #endif
 #include <components/bk_audio/audio_streams/uac_mic_stream.h>
@@ -111,53 +109,7 @@ struct asr
 
 typedef struct asr * asr_handle_t;
 
-#if CONFIG_ADK_ONBOARD_MIC_STREAM_V1
-#define ASR_BY_ONBOARD_MIC_CFG_DEFAULT() {                      \
-    .mic_type = MIC_TYPE_ONBOARD,                               \
-    .mic_cfg.onboard_mic_cfg = {                                \
-        .adc_cfg = {                                            \
-           .chl_num = 1,                                        \
-           .bits = 16,                                          \
-           .sample_rate = 8000,                                 \
-           .dig_gain = 0x28,                                    \
-           .ana_gain = 0x8,                                     \
-           .mode = AUD_ADC_MODE_DIFFEN,                         \
-           .clk_src = AUD_CLK_XTAL,                             \
-        },                                                      \
-        .frame_size = 320,                                      \
-        .out_block_size = 320,                                  \
-        .out_block_num = 2,                                     \
-        .multi_out_port_num = 0,                                \
-        .task_stack = ONBOARD_MIC_STREAM_TASK_STACK,            \
-        .task_core = ONBOARD_MIC_STREAM_TASK_CORE,              \
-        .task_prio = ONBOARD_MIC_STREAM_TASK_PRIO,              \
-    },                                                          \
-    .asr_en = 0,                                                \
-    .asr_rsp_en = 0,                                            \
-    .aec_en = 0,                                                \
-    .asr_sample_rate = 16000,                                   \
-    .rsp_cfg.rsp_alg_cfg = {                                    \
-        .task_stack = RSP_ALGORITHM_TASK_STACK,                 \
-        .task_core  = RSP_ALGORITHM_TASK_CORE,                  \
-        .task_prio  = RSP_ALGORITHM_TASK_PRIO,                  \
-        .rsp_cfg = {                                            \
-            .complexity   = RSP_ALGORITHM_COMPLEXITY,           \
-            .src_ch       = RSP_ALGORITHM_SRC_CH,               \
-            .dest_ch      = RSP_ALGORITHM_DEST_CH,              \
-            .src_bits     = RSP_ALGORITHM_SRC_BITS,             \
-            .dest_bits    = RSP_ALGORITHM_DEST_BITS,            \
-            .src_rate     = RSP_ALGORITHM_SRC_RATE,             \
-            .dest_rate    = RSP_ALGORITHM_DEST_RATE,            \
-            .down_ch_idx  = RSP_ALGORITHM_DOWN_CH_IDX,          \
-        },                                                      \
-        .out_block_num = 4,                                     \
-        .multi_out_port_num = 0,                                \
-    },                                                          \
-    .aec_cfg.aec_alg_cfg = DEFAULT_AEC_V3_ALGORITHM_CONFIG(),   \
-    .event_handle = NULL,                                       \
-    .args = NULL,                                               \
-}
-#elif  CONFIG_ADK_ONBOARD_MIC_STREAM_V2
+#if CONFIG_ADK_ONBOARD_MIC_STREAM_V2
 #define ASR_BY_ONBOARD_MIC_CFG_DEFAULT() {                      \
     .mic_type = MIC_TYPE_ONBOARD,                               \
     .mic_cfg.onboard_mic_cfg = {                                \

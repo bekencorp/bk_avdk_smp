@@ -99,10 +99,6 @@ void cli_voice_test_cmd(char *pcWriteBuffer, int xWriteBufferLen, int argc, char
         {
             mic_type = MIC_TYPE_UAC;
         }
-        else if (os_strcmp(argv[2], "onboard_dual_dmic_mic") == 0)
-        {
-            mic_type = MIC_TYPE_ONBOARD_DUAL_DMIC_MIC;
-        }
         else
         {
             LOGE("%s, %d, mic_type: %s not right\n", __func__, __LINE__, argv[2]);
@@ -307,38 +303,6 @@ void cli_voice_test_cmd(char *pcWriteBuffer, int xWriteBufferLen, int argc, char
             uac_mic_cfg.out_block_num = 1;
             voice_cfg.mic_cfg.uac_mic_cfg = uac_mic_cfg;
         }
-        else if(mic_type == MIC_TYPE_ONBOARD_DUAL_DMIC_MIC)
-        {
-            voice_cfg.mic_type = MIC_TYPE_ONBOARD_DUAL_DMIC_MIC;
-            onboard_dual_dmic_mic_stream_cfg_t onboard_dual_dmic_mic_cfg = DEFAULT_ONBOARD_DUAL_DMIC_STREAM_CONFIG();
-            onboard_dual_dmic_mic_cfg.adc_cfg.sample_rate = mic_samp_rate;
-            /* one farme size, 20ms */
-            if (mic_samp_rate == 16000)
-            {
-                onboard_dual_dmic_mic_cfg.frame_size = 640;
-                onboard_dual_dmic_mic_cfg.out_block_size = 640;
-            }
-            else
-            {
-                LOGE("%s, %d,mic samp rate:%d,dual_dmic only support 16000 sample rate!\n", __func__, __LINE__,mic_samp_rate, mic_samp_rate);
-                goto fail;
-            }
-
-            if(!aec_en)
-            {
-                onboard_dual_dmic_mic_cfg.dual_dmic_sgl_out = 1;
-                LOGD("%s, %d, dual_dmic_mic:no aec,dual_dmic_sgl_out set to 1!\n", __func__, __LINE__);
-            }
-            else
-            {
-                if(0x2 == (aec_en&0x2))
-                {
-                    onboard_dual_dmic_mic_cfg.ref_mode = 1;//captpture reference signal from mic for AEC
-                }
-            }
-
-            voice_cfg.mic_cfg.onboard_dual_dmic_mic_cfg = onboard_dual_dmic_mic_cfg;
-        }
         else
         {
             LOGE("%s, %d, mic_type:%d is invalid!\n", __func__, __LINE__,mic_type);
@@ -352,10 +316,6 @@ void cli_voice_test_cmd(char *pcWriteBuffer, int xWriteBufferLen, int argc, char
                 aec_v3_algorithm_cfg_t aec_v3_alg_cfg = DEFAULT_AEC_V3_ALGORITHM_CONFIG();
                 aec_v3_alg_cfg.out_block_num = 1;
                 aec_v3_alg_cfg.aec_cfg.fs = mic_samp_rate;
-                if(mic_type == MIC_TYPE_ONBOARD_DUAL_DMIC_MIC)
-                {
-                    aec_v3_alg_cfg.dual_ch = 1;
-                }
                 if(aec_v3_alg_cfg.vad_cfg.vad_enable)
                 {
                     voice_cfg.enc_common.frame_in_ms = 20;
@@ -582,19 +542,10 @@ void cli_voice_test_cmd(char *pcWriteBuffer, int xWriteBufferLen, int argc, char
         if (spk_type == SPK_TYPE_ONBOARD)
         {
             onboard_speaker_stream_cfg_t onboard_spk_cfg = ONBOARD_SPEAKER_STREAM_CFG_DEFAULT();
-            #if CONFIG_ADK_ONBOARD_SPEAKER_STREAM_V2
             for(uint32_t i = 0; i < AUD_DAC_SOURCE_MAX; i++)
             {
                 onboard_spk_cfg.sample_rate[i] = spk_samp_rate;
                 onboard_spk_cfg.frame_size[i] = spk_samp_rate*20/1000*2;
-            }
-            #else
-            onboard_spk_cfg.sample_rate = spk_samp_rate;
-            onboard_spk_cfg.frame_size = spk_samp_rate*20/1000*2;;
-            #endif
-            if(MIC_TYPE_ONBOARD_DUAL_DMIC_MIC == mic_type)
-            {
-                onboard_spk_cfg.clk_src = AUD_CLK_APLL;
             }
 
             if (aec_en)
@@ -793,7 +744,7 @@ static const struct cli_command s_voice_commands[] =
     /* voice {cmd mic_type mic_samp_rate aec_en enc_type dec_type spk_type}
      *
      * [cmd]            start/stop
-     * [mic_type]       onboard/uac/onboard_dual_dmic_mic
+     * [mic_type]       onboard/uac
      * [mic_samp_rate]  8000/16000
      * [aec_en]         bit0:0 aec disable/1 aec enable,
                         bit1:0 AEC_MODE_SOFTWARE/1 AEC_MODE_HARDWARE,
@@ -808,7 +759,7 @@ static const struct cli_command s_voice_commands[] =
      * [spk_pa]         spk_pa_en:0/1 spk_pa_gpio:according to board design: 0~SOC_GPIO_NUM-1
      */
 
-    {"voice", "voice {start|stop onboard|uac|onboard_dual_dmic_mic 8000|16000 0|1|3 pcm|g711a|g711u|aac|g722|opus|user(g711a) pcm|g711a|g711u|aac|g722|opus|user(g711a) onboard|uac 8000|16000 [eq_mono|eq_stereo] [spk_pa spk_pa_en spk_en_gpio]}", cli_voice_test_cmd},
+    {"voice", "voice {start|stop onboard|uac 8000|16000 0|1|3 pcm|g711a|g711u|aac|g722|opus|user(g711a) pcm|g711a|g711u|aac|g722|opus|user(g711a) onboard|uac 8000|16000 [eq_mono|eq_stereo] [spk_pa spk_pa_en spk_en_gpio]}", cli_voice_test_cmd},
 };
 
 int cli_voice_init(void)

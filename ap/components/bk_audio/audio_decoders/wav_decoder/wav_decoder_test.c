@@ -19,7 +19,7 @@
 #include <components/bk_audio/audio_pipeline/audio_mem.h>
 #include <components/bk_audio/audio_decoders/wav_decoder.h>
 #include <components/bk_audio/audio_streams/array_stream.h>
-#include <components/bk_audio/audio_streams/onboard_speaker_stream.h>
+#include <components/bk_audio/audio_streams/onboard_speaker_stream_v2.h>
 #include <os/os.h>
 
 
@@ -3074,11 +3074,7 @@ bk_err_t adk_wav_decoder_test_case_0(void)
             audio_element_info_t music_info = {0};
             audio_element_getinfo(wav_dec, &music_info);
             BK_LOGD(TAG, "[ * ] Receive music info from wav decoder, sample_rates=%d, bits=%d, ch=%d\n", music_info.sample_rates, music_info.bits, music_info.channels);
-            #if CONFIG_ADK_ONBOARD_SPEAKER_STREAM_V2
             onboard_speaker_stream_set_param(ob_spk_strm, music_info.sample_rates, music_info.bits, music_info.channels, AUD_DAC_SOURCE_A2DP);
-            #else
-            onboard_speaker_stream_set_param(ob_spk_strm, music_info.sample_rates, music_info.bits, music_info.channels);
-            #endif
             continue;
         }
 

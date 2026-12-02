@@ -326,50 +326,15 @@ menu "Adk"
 				default n
 		endmenu
 
-		menu "Onboard_dual_dmic_stream"
-			config ADK_ONBOARD_DUAL_DMIC_MIC_STREAM
-				depends on AUDIO_DMIC
-				bool "Enable Onboard dual dmic stream"
-				default n
-
-			choice ADK_ONBOARD_DUAL_DMIC_MIC_STREAM_VERSION
-				prompt "Select ADK onboard dmic mic stream version"
-				default ADK_ONBOARD_DUAL_DMIC_MIC_STREAM_V1
-
-				config ADK_ONBOARD_DUAL_DMIC_MIC_STREAM_V1
-					depends on ADK_ONBOARD_DUAL_DMIC_MIC_STREAM && AUD_DRIVER_V1
-					bool "Enable onboard dmic mic stream v1"
-					help
-						Enable onboard dmic mic stream v1
-
-				#config ADK_ONBOARD_DUAL_DMIC_MIC_STREAM_V2
-				#	depends on ADK_ONBOARD_DUAL_DMIC_MIC_STREAM
-				#	bool "Enable onboard dmic mic stream v2"
-				#	help
-				#		Enable onboard dmic mic stream v2
-			endchoice
-		endmenu
-
 		menu "Onboard_mic_stream"
 			config ADK_ONBOARD_MIC_STREAM
 				depends on AUDIO_ADC
 				bool "Enable onboard mic stream"
 				default n
 
-			config ADK_ONBOARD_MIC_STREAM_TEST
-				depends on ADK_ONBOARD_MIC_STREAM && ADK_UART_STREAM
-				bool "Enable onboard mic stream test"
-				default n
-
 			choice ADK_ONBOARD_MIC_STREAM_VERSION
 				prompt "Select ADK onboard mic stream version"
-				default ADK_ONBOARD_MIC_STREAM_V1
-
-				config ADK_ONBOARD_MIC_STREAM_V1
-					depends on ADK_ONBOARD_MIC_STREAM && AUD_DRIVER_V1
-					bool "Enable onboard mic stream v1"
-					help
-						Enable onboard mic stream v1
+				default ADK_ONBOARD_MIC_STREAM_V2
 
 				config ADK_ONBOARD_MIC_STREAM_V2
 					depends on ADK_ONBOARD_MIC_STREAM && AUD_DRIVER_V2
@@ -390,20 +355,9 @@ menu "Adk"
 				bool "Enable onboard speaker stream to support multiple sources. The module automatically selects playback based on the priority of multiple sources."
 				default n
 
-			config ADK_ONBOARD_SPEAKER_STREAM_TEST
-				depends on ADK_ONBOARD_SPEAKER_STREAM
-				bool "Enable onboard speaker stream test"
-				default n
-
 			choice ADK_ONBOARD_SPEAKER_STREAM_VERSION
 				prompt "Select ADK speaker stream version"
-				default ADK_ONBOARD_SPEAKER_STREAM_V1
-
-				config ADK_ONBOARD_SPEAKER_STREAM_V1
-					depends on ADK_ONBOARD_SPEAKER_STREAM && AUD_DRIVER_V1
-					bool "Enable onboard speaker stream v1"
-					help
-						Enable onboard speaker stream v1
+				default ADK_ONBOARD_SPEAKER_STREAM_V2
 
 				config ADK_ONBOARD_SPEAKER_STREAM_V2
 					depends on ADK_ONBOARD_SPEAKER_STREAM && AUD_DRIVER_V2

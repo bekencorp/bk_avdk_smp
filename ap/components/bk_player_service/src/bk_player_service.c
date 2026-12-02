@@ -62,6 +62,7 @@ struct player
     audio_strm_type_t       in_strm_type;       /**< input stream type */
     audio_element_handle_t  in_stream;          /**< input stream handle, used to write data to decoder */
     audio_dec_type_t        dec_type;           /**< decoder type */
+    audio_dec_type_t        pipeline_dec_type;  /**< decoder type used to build the current pipeline */
     audio_element_handle_t  spk_dec;            /**< speaker decoder handle */
     spk_type_t              spk_type;           /**< onboard speaker or uac speaker */
     audio_element_handle_t  spk_str;            /**< speaker stream handle */
@@ -215,6 +216,8 @@ static bk_err_t play_pipeline_init(bk_player_handle_t player_handle)
 
     BK_LOGD(TAG, "%s\n", __func__);
     PLAYER_CHECK_NULL(player_handle, return BK_FAIL);
+
+    player_handle->pipeline_dec_type = player_handle->dec_type;
 
     BK_LOGD(TAG, "step1: play pipeline init\n");
     audio_pipeline_cfg_t play_pipeline_cfg = DEFAULT_AUDIO_PIPELINE_CONFIG();
@@ -528,6 +531,8 @@ static void listener_task_main(beken_thread_arg_t param_data)
                                         listener_stop(player_handle);
 
                                         play_pipeline_stop(player_handle->play_pipeline);
+                                        /* pipeline is already stopped, keep state in sync so destroy won't stop it again */
+                                        player_handle->state = PLAYER_STATE_STOPED;
                                         /* Do not clear the data in the port, wait for the data to be processed */
                                         //audio_pipeline_reset_port(player_handle->play_pipeline);
                                         //audio_pipeline_reset_elements(player_handle->play_pipeline);
@@ -551,6 +556,8 @@ static void listener_task_main(beken_thread_arg_t param_data)
                                         listener_stop(player_handle);
 
                                         play_pipeline_stop(player_handle->play_pipeline);
+                                        /* pipeline is already stopped, keep state in sync so destroy won't stop it again */
+                                        player_handle->state = PLAYER_STATE_STOPED;
                                         /* Do not clear the data in the port, wait for the data to be processed */
                                         //audio_pipeline_reset_port(player_handle->play_pipeline);
                                         //audio_pipeline_reset_elements(player_handle->play_pipeline);
@@ -583,15 +590,28 @@ static void listener_task_main(beken_thread_arg_t param_data)
                         if (player_handle->spk_type == SPK_TYPE_ONBOARD)
                         {
                             //audio_element_setinfo(player_handle->spk_str, &music_info);
-                            #if CONFIG_ADK_ONBOARD_SPEAKER_STREAM_V2
-                            onboard_speaker_stream_set_param(player_handle->spk_str,
-                                                             music_info.sample_rates,
-                                                             music_info.bits,
-                                                             music_info.channels,
-                                                             player_handle->onboard_main_dac_source);
-                            #else
-                            onboard_speaker_stream_set_param(player_handle->spk_str, music_info.sample_rates, music_info.bits, music_info.channels);
-                            #endif
+                            bk_err_t spk_ret;
+                            spk_ret = onboard_speaker_stream_set_param(player_handle->spk_str,
+                                                                       music_info.sample_rates,
+                                                                       music_info.bits,
+                                                                       music_info.channels,
+                                                                       player_handle->onboard_main_dac_source);
+
+                            if (BK_OK != spk_ret)
+                            {
+                                /* Keep the speaker on the old config would play garbage (e.g. 32-bit
+                                 * float wav passed through to a 16-bit only speaker). Stop and report. */
+                                BK_LOGE(TAG, "%s, %d, set speaker param fail, rate:%d, bits:%d, ch:%d, stop player\n",
+                                        __func__, __LINE__, music_info.sample_rates, music_info.bits, music_info.channels);
+                                bk_player_stop(player_handle);
+                                if (player_handle->event_handle)
+                                {
+                                    player_handle->event_handle(PLAYER_EVENT_FAILURE, &music_info, player_handle->args);
+                                }
+                                player_handle->listener_is_running = false;
+                                wait_time = BEKEN_WAIT_FOREVER;
+                                continue;
+                            }
                         }
                         else if (player_handle->spk_type == SPK_TYPE_UAC)
                         {
@@ -748,12 +768,17 @@ static bk_err_t listener_stop(bk_player_handle_t player_handle)
 
 static bk_err_t player_config_check(bk_player_cfg_t *cfg)
 {
-    /* check spk type and spk sample rate config, only support 8000 or 16000 */
+    /* check spk type and spk sample rate config, a2dp support 16k/44.1k/48k, call/hint support 8k/16k/48k */
     if (cfg->spk_type == SPK_TYPE_ONBOARD)
     {
-        if (cfg->spk_cfg.onboard_spk_cfg.bits != 16 || cfg->spk_cfg.onboard_spk_cfg.chl_num != 1)
+        if (cfg->spk_cfg.onboard_spk_cfg.bits != 16)
         {
-            BK_LOGE(TAG, "%s, %d, onboard spk dac bits: %d, chl_num: %d is not right\n", __func__, __LINE__, cfg->spk_cfg.onboard_spk_cfg.bits, cfg->spk_cfg.onboard_spk_cfg.chl_num);
+            BK_LOGE(TAG, "%s, %d, onboard spk dac bits: %d is not right\n", __func__, __LINE__, cfg->spk_cfg.onboard_spk_cfg.bits);
+            return BK_FAIL;
+        }
+        if (cfg->spk_cfg.onboard_spk_cfg.chl_num != 1 && cfg->spk_cfg.onboard_spk_cfg.chl_num != 2)
+        {
+            BK_LOGE(TAG, "%s, %d, onboard spk chl_num: %d is not right\n", __func__, __LINE__, cfg->spk_cfg.onboard_spk_cfg.chl_num);
             return BK_FAIL;
         }
     }
@@ -959,7 +984,8 @@ bk_err_t bk_player_set_uri(bk_player_handle_t player_handle, player_uri_info_t *
         /* Check if the input stream type and decoding types have changed */
         if (in_strm_type == AUDIO_STRM_TYPE_ARRAY)
         {
-            if (player_handle->in_strm_type != in_strm_type)
+            if (player_handle->in_strm_type != in_strm_type ||
+                player_handle->pipeline_dec_type != player_handle->dec_type)
             {
                 /* stop play and deinit play pipepline */
                 bk_player_stop(player_handle);

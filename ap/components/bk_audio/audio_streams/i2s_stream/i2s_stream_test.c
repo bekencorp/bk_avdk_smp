@@ -18,8 +18,8 @@
 #include <components/bk_audio/audio_pipeline/audio_pipeline.h>
 #include <components/bk_audio/audio_pipeline/audio_mem.h>
 #include <components/bk_audio/audio_streams/i2s_stream.h>
-#include <components/bk_audio/audio_streams/onboard_mic_stream.h>
-#include <components/bk_audio/audio_streams/onboard_speaker_stream.h>
+#include <components/bk_audio/audio_streams/onboard_mic_stream_v2.h>
+#include <components/bk_audio/audio_streams/onboard_speaker_stream_v2.h>
 #include <os/os.h>
 
 
@@ -242,16 +242,11 @@ bk_err_t adk_i2s_stream_test_case_1(void)
 
     onboard_speaker_stream_cfg_t onboard_spk_cfg = ONBOARD_SPEAKER_STREAM_CFG_DEFAULT();
 
-    #if CONFIG_ADK_ONBOARD_SPEAKER_STREAM_V2
     for(uint32_t i = 0; i < AUD_DAC_SOURCE_MAX; i++)
     {
         onboard_spk_cfg.sample_rate[i] = 16000;
         onboard_spk_cfg.frame_size[i] = 16000*20/1000*2; //one frame size(20ms)
     }
-    #else
-    onboard_spk_cfg.sample_rate = 16000;
-    onboard_spk_cfg.frame_size = 640;
-    #endif
     onboard_spk_cfg.chl_num = 2;
 
     onboard_spk = onboard_speaker_stream_init(&onboard_spk_cfg);

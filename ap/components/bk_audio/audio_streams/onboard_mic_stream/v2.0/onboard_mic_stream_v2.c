@@ -1391,7 +1391,6 @@ bk_err_t onboard_mic_stream_set_digital_gain(audio_element_handle_t onboard_mic_
     rtos_lock_mutex(&onboard_mic->cfg_lock);
     if (onboard_mic->adc_cfg.chl_cfg[ch].dig_gain == gain_db)
     {
-        BK_LOGD(TAG, "not need update onboard mic digital gain \n");
         rtos_unlock_mutex(&onboard_mic->cfg_lock);
         return BK_OK;
     }
@@ -1451,7 +1450,6 @@ bk_err_t onboard_mic_stream_set_analog_gain(audio_element_handle_t onboard_mic_s
     rtos_lock_mutex(&onboard_mic->cfg_lock);
     if (onboard_mic->adc_cfg.chl_cfg[ch].ana_gain == gain_db)
     {
-        BK_LOGD(TAG, "not need update onboard mic analog gain \n");
         rtos_unlock_mutex(&onboard_mic->cfg_lock);
         return BK_OK;
     }

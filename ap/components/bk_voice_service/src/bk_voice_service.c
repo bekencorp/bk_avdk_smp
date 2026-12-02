@@ -235,17 +235,6 @@ static bk_err_t record_pipeline_init(voice_handle_t voice_handle, voice_cfg_t *c
         VOICE_CHECK_NULL(voice_handle->mic_str, goto fail);
     }
 #endif
-#if CONFIG_ADK_ONBOARD_DUAL_DMIC_MIC_STREAM
-    else if (voice_handle->mic_type == MIC_TYPE_ONBOARD_DUAL_DMIC_MIC)
-    {
-        if(!cfg->aec_en && cfg->mic_cfg.onboard_dual_dmic_mic_cfg.dual_dmic)
-        {
-            cfg->mic_cfg.onboard_dual_dmic_mic_cfg.dual_dmic_sgl_out = 1;
-        }
-        voice_handle->mic_str = onboard_dual_dmic_mic_stream_init(&cfg->mic_cfg.onboard_dual_dmic_mic_cfg);
-        VOICE_CHECK_NULL(voice_handle->mic_str, goto fail);
-    }
-#endif
     else
     {
         //nothing todo
@@ -1231,45 +1220,6 @@ static bk_err_t voice_config_check(voice_cfg_t cfg)
             }
         }
     }
-	#if CONFIG_ADK_ONBOARD_MIC_STREAM_V1
-    else if (cfg.mic_type == MIC_TYPE_ONBOARD_DUAL_DMIC_MIC)
-    {
-        if (cfg.mic_cfg.onboard_dual_dmic_mic_cfg.adc_cfg.sample_rate != 8000 && cfg.mic_cfg.onboard_dual_dmic_mic_cfg.adc_cfg.sample_rate != 16000)
-        {
-            BK_LOGE(TAG, "%s, %d, onboard dual dmic mic sample rate: %d not support\n", __func__, __LINE__, cfg.mic_cfg.onboard_dual_dmic_mic_cfg.adc_cfg.sample_rate);
-            return BK_FAIL;
-        }
-
-        if (cfg.mic_cfg.onboard_dual_dmic_mic_cfg.adc_cfg.bits != 16)
-        {
-            BK_LOGE(TAG, "%s, %d, onboard dual dmic mic adc bits: %d is not support\n", __func__, __LINE__, cfg.mic_cfg.onboard_dual_dmic_mic_cfg.adc_cfg.bits);
-            return BK_FAIL;
-        }
-
-        if (cfg.aec_en)
-        {
-            if (cfg.aec_cfg.aec_alg_cfg.aec_cfg.mode == AEC_MODE_HARDWARE && cfg.mic_cfg.onboard_dual_dmic_mic_cfg.adc_cfg.chl_num != 1)
-            {
-                BK_LOGE(TAG, "%s, %d, aec mode: %d, mic chanels: %d are not match\n", __func__, __LINE__, cfg.aec_cfg.aec_alg_cfg.aec_cfg.mode, cfg.mic_cfg.onboard_dual_dmic_mic_cfg.adc_cfg.chl_num);
-                return BK_FAIL;
-            }
-
-            if ((cfg.aec_cfg.aec_alg_cfg.aec_cfg.mode == AEC_MODE_HARDWARE && !cfg.mic_cfg.onboard_dual_dmic_mic_cfg.ref_mode)
-                || (cfg.aec_cfg.aec_alg_cfg.aec_cfg.mode == AEC_MODE_SOFTWARE && cfg.mic_cfg.onboard_dual_dmic_mic_cfg.ref_mode))
-            {
-                BK_LOGE(TAG, "%s, %d, aec mode: %d, mic ref mode: %d are not match\n", __func__, __LINE__, cfg.aec_cfg.aec_alg_cfg.aec_cfg.mode, cfg.mic_cfg.onboard_dual_dmic_mic_cfg.ref_mode);
-                return BK_FAIL;
-            }
-
-            if ((cfg.aec_cfg.aec_alg_cfg.dual_ch && !cfg.mic_cfg.onboard_dual_dmic_mic_cfg.dual_dmic)
-                || (!cfg.aec_cfg.aec_alg_cfg.dual_ch && cfg.mic_cfg.onboard_dual_dmic_mic_cfg.dual_dmic))
-            {
-                BK_LOGE(TAG, "%s, %d, aec dual dmic: %d, mic dual dmic: %d are not match\n", __func__, __LINE__, cfg.aec_cfg.aec_alg_cfg.dual_ch, cfg.mic_cfg.onboard_dual_dmic_mic_cfg.dual_dmic);
-                return BK_FAIL;
-            }
-        }
-    }
-	#endif
     else
     {
         BK_LOGE(TAG, "%s, %d, cfg.mic_type: %d not support\n", __func__, __LINE__, cfg.mic_type);

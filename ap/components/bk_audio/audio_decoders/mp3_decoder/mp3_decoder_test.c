@@ -20,7 +20,7 @@
 #include <components/bk_audio/audio_decoders/mp3_decoder.h>
 #include <os/os.h>
 #include <components/bk_audio/audio_streams/array_stream.h>
-#include <components/bk_audio/audio_streams/onboard_speaker_stream.h>
+#include <components/bk_audio/audio_streams/onboard_speaker_stream_v2.h>
 #include "test_mp3_array.h"
 #if CONFIG_ADK_VFS_STREAM
 #include <components/bk_audio/audio_streams/vfs_stream.h>
@@ -148,11 +148,7 @@ bk_err_t adk_mp3_decoder_test_case_0(void)
             BK_LOGD(TAG, "[ * ] Receive music info from mp3 decoder, sample_rates=%d, bits=%d, ch=%d\n",
                     music_info.sample_rates, music_info.bits, music_info.channels);
 
-            #if CONFIG_ADK_ONBOARD_SPEAKER_STREAM_V2
             onboard_speaker_stream_set_param(speaker_stream, music_info.sample_rates, music_info.bits, music_info.channels, AUD_DAC_SOURCE_A2DP);
-            #else
-            onboard_speaker_stream_set_param(speaker_stream, music_info.sample_rates, music_info.bits, music_info.channels);
-            #endif
             continue;
         }
 
@@ -332,14 +328,10 @@ bk_err_t adk_mp3_decoder_test_case_1(char *file_path)
     TEST_CHECK_NULL(mp3_dec);
 
     onboard_speaker_stream_cfg_t speaker_cfg = DEFAULT_ONBOARD_SPEAKER_STREAM_CONFIG();
-    #if CONFIG_ADK_ONBOARD_SPEAKER_STREAM_V2
     for(uint32_t i = 0; i < AUD_DAC_SOURCE_MAX; i++)
     {
         speaker_cfg.sample_rate[i] = 44100;
     }
-    #else
-    speaker_cfg.sample_rate = 44100;
-    #endif
     speaker_cfg.chl_num = 2;
     speaker_cfg.bits = 16;
     speaker_stream = onboard_speaker_stream_init(&speaker_cfg);
@@ -404,13 +396,8 @@ bk_err_t adk_mp3_decoder_test_case_1(char *file_path)
             BK_LOGD(TAG, "[ * ] Receive music info from mp3 decoder, sample_rates=%d, bits=%d, ch=%d\n",
                     music_info.sample_rates, music_info.bits, music_info.channels);
 
-            #if CONFIG_ADK_ONBOARD_SPEAKER_STREAM_V2
             onboard_speaker_stream_set_param(speaker_stream, music_info.sample_rates,
                                             music_info.bits, music_info.channels, AUD_DAC_SOURCE_A2DP);
-            #else
-            onboard_speaker_stream_set_param(speaker_stream, music_info.sample_rates, 
-                                            music_info.bits, music_info.channels);
-            #endif
             continue;
         }
 

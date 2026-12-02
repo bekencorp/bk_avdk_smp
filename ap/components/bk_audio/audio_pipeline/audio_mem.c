@@ -149,7 +149,7 @@ char *audio_strdup(const char *str)
 void audio_mem_print(char *tag, int line, const char *func)
 {
     BK_LOGD(TAG, "Func:%s, Line:%d, MEM Total:%d Bytes\r\n", func, line, rtos_get_free_heap_size());
-    BK_LOGD(TAG, "aud_malloc_total_size:%d, aud_calloc_total_size:%d, aud_strdup_total_size:%d, aud_dma_calloc_total_size:%d\r\n\n", 
+    BK_LOGD(TAG, "malloc_total:%d, calloc_total:%d, strdup_total:%d, dma_calloc_total:%d\r\n\n", 
         audio_mem_info.aud_malloc_total_size, 
         audio_mem_info.aud_calloc_total_size, 
         audio_mem_info.aud_strdup_total_size, 

@@ -16,11 +16,7 @@
 #define __BK_PLAYER_SERVICE_TYPES__
 
 #include <components/bk_audio/audio_pipeline/audio_types.h>
-#if CONFIG_ADK_ONBOARD_SPEAKER_STREAM_V2
 #include <components/bk_audio/audio_streams/onboard_speaker_stream_v2.h>
-#else
-#include <components/bk_audio/audio_streams/onboard_speaker_stream.h>
-#endif
 #include <components/bk_audio/audio_streams/uac_speaker_stream.h>
 
 #ifdef  __cplusplus
@@ -149,16 +145,18 @@ typedef struct
  * This configuration creates a player that reads, decodes and plays back audio data
  * using the onboard speaker with default settings.
  */
-#if CONFIG_ADK_ONBOARD_SPEAKER_STREAM_V2
 #define DEFAULT_PLAYER_WITH_PLAYBACK_CONFIG() {                 \
     .spk_type = SPK_TYPE_ONBOARD,                               \
     .spk_cfg.onboard_spk_cfg = {                                \
         .chl_num = 1,                                           \
+        .dac_chl = AUD_DAC_CHL_L,                               \
         .sample_rate[0] = 48000,                                \
         .sample_rate[1] = 16000,                                \
         .sample_rate[2] = 16000,                                \
         .dig_gain = -7.0f,                                      \
         .ana_gain = 4,                                          \
+        .a2dp_drc_en = 0,                                       \
+        .a2dp_drc = AUD_DAC_DRC_PARAM_CFG_OFF(),                \
         .work_mode = AUD_DAC_WORK_MODE_DIFFEN,                  \
         .bits = 16,                                             \
         .clk_src = AUD_CLK_APLL,                                \
@@ -179,35 +177,15 @@ typedef struct
         .task_core = ONBOARD_SPEAKER_STREAM_TASK_CORE,          \
         .task_prio = ONBOARD_SPEAKER_STREAM_TASK_PRIO,          \
         .dac_source_bitmap = DEFAULT_ACTIVE_DAC_SOURCE_BITMAP,  \
+        .main_dac_source = DEFAULT_DAC_SOURCE,                  \
+        .play_energy_threshold = 5,                             \
+        .play_energy_hysteresis = 2,                            \
+        .status_cb = NULL,                                      \
+        .status_cb_user_data = NULL,                            \
     },                                                          \
     .event_handle = NULL,                                       \
     .args = NULL,                                               \
 }
-#else
-#define DEFAULT_PLAYER_WITH_PLAYBACK_CONFIG() {                 \
-    .spk_type = SPK_TYPE_ONBOARD,                               \
-    .spk_cfg.onboard_spk_cfg = {                                \
-        .chl_num = 1,                                           \
-        .sample_rate = 8000,                                    \
-        .dig_gain = 0x2d,                                       \
-        .ana_gain = 0x07,                                       \
-        .work_mode = AUD_DAC_WORK_MODE_DIFFEN,                  \
-        .bits = 16,                                             \
-        .clk_src = AUD_CLK_XTAL,                                \
-        .multi_out_port_num = 1,                                \
-        .frame_size = 320,                                      \
-        .pool_length = 0,                                       \
-        .pool_play_thold = 0,                                   \
-        .pool_pause_thold = 0,                                  \
-        .task_stack = ONBOARD_SPEAKER_STREAM_TASK_STACK,        \
-        .task_core = ONBOARD_SPEAKER_STREAM_TASK_CORE,          \
-        .task_prio = ONBOARD_SPEAKER_STREAM_TASK_PRIO,          \
-    },                                                          \
-    .event_handle = NULL,                                       \
-    .args = NULL,                                               \
-}
-
-#endif
 
 #ifdef  __cplusplus
 }

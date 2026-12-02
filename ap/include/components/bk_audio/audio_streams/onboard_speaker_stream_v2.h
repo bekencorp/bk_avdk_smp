@@ -131,7 +131,7 @@ typedef struct
         .dig_gain = -7.0f,                                     \
         .ana_gain = 4,                                         \
         .a2dp_drc_en = 0,                                      \
-        .a2dp_drc = AUD_DAC_DRC_PARAM_CFG_OFF(),                 \
+        .a2dp_drc = AUD_DAC_DRC_PARAM_CFG_OFF(),               \
         .work_mode = AUD_DAC_WORK_MODE_DIFFEN,                 \
         .bits = 16,                                            \
         .clk_src = AUD_CLK_APLL,                               \

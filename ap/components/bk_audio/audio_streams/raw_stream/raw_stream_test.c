@@ -18,8 +18,8 @@
 #include <components/bk_audio/audio_pipeline/audio_pipeline.h>
 #include <components/bk_audio/audio_pipeline/audio_mem.h>
 #include <components/bk_audio/audio_streams/raw_stream.h>
-#include <components/bk_audio/audio_streams/onboard_mic_stream.h>
-#include <components/bk_audio/audio_streams/onboard_speaker_stream.h>
+#include <components/bk_audio/audio_streams/onboard_mic_stream_v2.h>
+#include <components/bk_audio/audio_streams/onboard_speaker_stream_v2.h>
 
 
 #define TAG  "RAW_TEST"
