@@ -19,6 +19,7 @@
 #include <components/system.h>
 #include <components/usb.h>
 #include <components/usb_types.h>
+#include "bk_storage.h"
 
 #define USB_OTG_TAG "usb_otg"
 
@@ -26,9 +27,6 @@
 #define USB_OTG_LOGW(...) BK_LOGW(USB_OTG_TAG, ##__VA_ARGS__)
 #define USB_OTG_LOGE(...) BK_LOGE(USB_OTG_TAG, ##__VA_ARGS__)
 #define USB_OTG_LOGD(...) BK_LOGD(USB_OTG_TAG, ##__VA_ARGS__)
-
-extern int msc_storage_init(void);
-extern int msc_storage_deinit(void);
 
 static bk_err_t bk_usb_otg_close_mod(E_USB_MODE close_mod)
 {

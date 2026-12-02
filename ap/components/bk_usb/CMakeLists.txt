@@ -10,6 +10,7 @@ if (CONFIG_USB)
 
 	list(APPEND incs
 		cherryusb_adapter/include
+		bk_storage
 		bk_mtp
 		${BK_CHERRYUSB_DIR}/
 		${BK_CHERRYUSB_DIR}/common
@@ -89,18 +90,6 @@ if (CONFIG_USB)
 			list(APPEND srcs
 				${BK_CHERRYUSB_DIR}/class/msc/usbd_msc.c
 			)
-			# usbd_msc.c references lv_vfs_init / lv_vfs_deinit
-			# whenever CONFIG_VFS=y. The implementation file was
-			# dropped from the BK7259 SDK, so we restore it here.
-			# Without this the link fails with
-			#   undefined reference to `lv_vfs_init` / `lv_vfs_deinit'
-			# and the compile fails earlier still with
-			#   fatal error: usb_vfs.h: No such file or directory
-			if (CONFIG_VFS)
-				list(APPEND srcs
-					${BK_CHERRYUSB_DIR}/class/msc/usb_vfs.c
-				)
-			endif() # CONFIG_VFS
 		endif() # CONFIG_USBD_MSC
 
 		if (CONFIG_USBD_UVC)
@@ -275,14 +264,26 @@ if (CONFIG_ATE_TEST)
 		)
 endif() # CONFIG_ATE
 
-# bk_vfs is added to PRIV_REQUIRES so that ${BK_CHERRYUSB_DIR}/class/msc/usb_vfs.c
-# can see bk_posix.h / bk_partition.h when CONFIG_USBD_MSC && CONFIG_VFS.
-# Following the same pattern as bk_video_player / etc. that also need
-# the VFS public headers.
+# bk_vfs provides bk_posix.h used by bk_mtp/bk_usbd_mtp.c (MTP over the
+# bk_vfs POSIX layer).
 # utf8 provides conv_utf8 / Utf8ToGb2312 used by bk_mtp/bk_usbd_mtp.c for
 # GB2312<->UTF filename conversion when CONFIG_USBD_MTP && CONFIG_VFS.
 set(usb_priv_req bk_common driver bk_vfs utf8)
 if (CONFIG_USBD_MSC_STORAGE_QSPI_NAND)
 	list(APPEND usb_priv_req dhara)
+endif()
+if (CONFIG_USB)
+	list(APPEND srcs
+		bk_storage/bk_storage.c
+	)
+	if (CONFIG_USBD_MSC_STORAGE_QSPI_NAND)
+		list(APPEND srcs
+			bk_storage/bk_storage_qspiflash.c
+		)
+	else()
+		list(APPEND srcs
+			bk_storage/bk_storage_sdmmc.c
+		)
+	endif()
 endif()
 armino_component_register(SRCS "${srcs}" INCLUDE_DIRS "${incs}" PRIV_REQUIRES "${usb_priv_req}")
