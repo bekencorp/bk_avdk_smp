@@ -406,7 +406,11 @@ static bk_err_t low_level_init(struct netif *netif)
   if (!priv->phy) {
     int addr = -1;
 
-    priv->phy = phy_connect(priv->mii, addr, netif, PHY_INTERFACE_MODE_RMII);  // for BK7236, RMII, for BK7286, RGMII
+#ifdef CONFIG_ETH_GPHY
+    priv->phy = phy_connect(priv->mii, addr, netif, PHY_INTERFACE_MODE_RGMII_ID);
+#else
+    priv->phy = phy_connect(priv->mii, addr, netif, PHY_INTERFACE_MODE_RMII);
+#endif
     if (!priv->phy) {
       BK_LOGD(NULL, "phy_connect() failed\n");
       ret = -1;
@@ -1081,15 +1085,16 @@ static int __HAL_ETH_Exit_LP()
 }
 #endif // CONFIG_ETH_PM_CB_SUPPORT
 
-#if CONFIG_PHY_JLSEMI && CONFIG_ETH_PHY_HW_RESET
+#if CONFIG_ETH_PHY_HW_RESET
 static void eth_phy_hw_reset(void)
 {
   gpio_id_t reset_gpio = (gpio_id_t)CONFIG_ETH_PHY_RESET_GPIO;
 
+  bk_gpio_enable_output(reset_gpio);
   bk_gpio_set_output_low(reset_gpio);
-  rtos_delay_milliseconds(2);
+  rtos_delay_milliseconds(10);
   bk_gpio_set_output_high(reset_gpio);
-  rtos_delay_milliseconds(20);
+  rtos_delay_milliseconds(50);
 }
 #endif
 
@@ -1151,7 +1156,7 @@ void HAL_ETH_MspInit(ETH_HandleTypeDef* ethHandle)
   gpio_dev_map_by_func(GPIO_DEV_ENET_TXEN);
 #endif
 
-#if CONFIG_PHY_JLSEMI && CONFIG_ETH_PHY_HW_RESET
+#if CONFIG_ETH_PHY_HW_RESET
   eth_phy_hw_reset();
 #endif
 
@@ -1360,6 +1365,8 @@ void ethernet_link_thread(void *argument)
     eth_ip_down();  // XXX: netifapi_XXX
     } else if (!netif_is_link_up(netif) && phydev->link) {
       linkchanged = 1;
+      speed = 0;
+      duplex = 0;
 
       switch (phydev->duplex) {
       case DUPLEX_FULL:
@@ -1397,6 +1404,12 @@ void ethernet_link_thread(void *argument)
         priv->duplex = duplex;
         priv->speed = speed;
 #endif
+        /* The TX clock divider is latched on TE 0->1, so clear TE before
+         * changing PS/FES when the negotiated speed changes. */
+        if ((heth.Instance->MACCR & ETH_MACCR_TE) &&
+            ((heth.Instance->MACCR ^ speed) & (ETH_MACCR_PS | ETH_MACCR_FES))) {
+          CLEAR_BIT(heth.Instance->MACCR, ETH_MACCR_TE);
+        }
         HAL_ETH_SetMACConfig(&heth, &MACConf);
         HAL_ETH_Start_IT(&heth);
         netifapi_netif_set_link_up(netif);
