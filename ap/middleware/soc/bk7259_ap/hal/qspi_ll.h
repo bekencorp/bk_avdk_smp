@@ -574,23 +574,57 @@ static inline void qspi_ll_fifo_delay_over_4_clk(void)
 	}
 }
 
+/*
+ * Move data_len bytes from data into the FIFO.
+ *
+ * The FIFO is 32 bits wide, so a plain word loop has to read
+ * ceil(data_len / 4) words from data. That overruns the source buffer when
+ * data_len is not a multiple of 4 and does unaligned word loads when data
+ * itself is not 4-byte aligned. Keep the word loop for the aligned,
+ * whole-word case and assemble the remainder (and any unaligned source)
+ * byte-wise into a scratch word so data is never read past data_len.
+ *
+ * The padding bytes of the last word are not clocked out; the command's
+ * data_len still decides how many bytes reach the device.
+ */
 static inline void qspi_ll_io_write(qspi_hw_t *hw, const void *data, uint32_t data_len)
 {
-	uint32_t fifo_num = 0;
-
-	if(0 == (data_len % 4)) {
-		fifo_num = data_len / 4;
-	} else 	{
-		fifo_num = (data_len / 4) + 1;
-	}
+	uint32_t words = data_len >> 2;
+	uint32_t tail  = data_len & 3U;
+	const uint8_t *src = (const uint8_t *)data;
+	uint32_t scratch;
+	uint32_t i;
+	uint32_t j;
 
 	hw->rst_cfg.fifo_io_wr = 1;
 	hw->rst_cfg.clk_man_en = 1;
 	hw->rst_cfg.clk_man_sel = 0;
 	qspi_ll_fifo_delay_over_4_clk();
 
-	for(uint32_t i = 0; i < fifo_num; i++) {
-		*((uint32_t *)(hw->fifo_data) + i) = *((uint32_t *)data + i);
+	if (0U == (((uintptr_t)src) & 3U)) {
+		/* Fast path: 4-byte aligned source, whole words only. */
+		for (i = 0; i < words; i++) {
+			*((uint32_t *)(hw->fifo_data) + i) = *((const uint32_t *)src + i);
+		}
+	} else {
+		/* Unaligned source: assemble each word from bytes. */
+		for (i = 0; i < words; i++) {
+			scratch = (uint32_t)src[i * 4U + 0]
+			        | ((uint32_t)src[i * 4U + 1] << 8)
+			        | ((uint32_t)src[i * 4U + 2] << 16)
+			        | ((uint32_t)src[i * 4U + 3] << 24);
+			*((uint32_t *)(hw->fifo_data) + i) = scratch;
+		}
+	}
+
+	if (tail) {
+		/* Pad with 0xFF; these bytes are never clocked out. */
+		scratch = 0xFFFFFFFFU;
+		for (j = 0; j < tail; j++) {
+			scratch = (scratch & ~(0xFFU << (8U * j)))
+			        | ((uint32_t)src[words * 4U + j] << (8U * j));
+		}
+		*((uint32_t *)(hw->fifo_data) + words) = scratch;
 	}
 
 	hw->rst_cfg.fifo_io_wr = 0;
@@ -599,23 +633,51 @@ static inline void qspi_ll_io_write(qspi_hw_t *hw, const void *data, uint32_t da
 	qspi_ll_fifo_delay_over_4_clk();
 }
 
+/*
+ * Move data_len bytes from the FIFO into data.
+ *
+ * The FIFO is 32 bits wide, so a plain word loop has to write
+ * ceil(data_len / 4) words. That overruns a caller buffer whose length is not
+ * a multiple of 4 (e.g. the 1-byte NAND bad-block marker) and does unaligned
+ * word stores when data itself is not 4-byte aligned. Keep the word loop for
+ * the aligned, whole-word case and route the remainder (and any unaligned
+ * destination) through a scratch word so exactly data_len bytes are written.
+ */
 static inline void qspi_ll_io_read(qspi_hw_t *hw, void *data, uint32_t data_len)
 {
-	uint32_t size  = 0;
-
-	if(0 == (data_len % 4))	{
-		size = data_len / 4;
-	} else {
-		size = (data_len / 4) + 1;
-	}
+	uint32_t words = data_len >> 2;
+	uint32_t tail  = data_len & 3U;
+	uint8_t *dst   = (uint8_t *)data;
+	uint32_t scratch;
+	uint32_t i;
+	uint32_t j;
 
 	hw->rst_cfg.fifo_io_wr = 0;
 	hw->rst_cfg.clk_man_en = 1;
 	hw->rst_cfg.clk_man_sel = 0;
 	qspi_ll_fifo_delay_over_4_clk();
 
-	for(uint32_t i = 0; i < size; i++) {
-		*((uint32_t *)data + i) = *((uint32_t *)(hw->fifo_data) + i);
+	if (0U == (((uintptr_t)dst) & 3U)) {
+		/* Fast path: 4-byte aligned destination, whole words only. */
+		for (i = 0; i < words; i++) {
+			*((uint32_t *)dst + i) = *((uint32_t *)(hw->fifo_data) + i);
+		}
+	} else {
+		/* Unaligned destination: assemble each word and store it byte-wise. */
+		for (i = 0; i < words; i++) {
+			scratch = *((uint32_t *)(hw->fifo_data) + i);
+			for (j = 0; j < 4U; j++) {
+				dst[i * 4U + j] = (uint8_t)(scratch >> (8U * j));
+			}
+		}
+	}
+
+	if (tail) {
+		/* Only the low `tail` bytes of the last FIFO word are valid. */
+		scratch = *((uint32_t *)(hw->fifo_data) + words);
+		for (j = 0; j < tail; j++) {
+			dst[words * 4U + j] = (uint8_t)(scratch >> (8U * j));
+		}
 	}
 
 	hw->rst_cfg.clk_man_en = 0;
