@@ -1,13 +1,17 @@
 set(incs .)
 
 set(srcs)
+set(priv_requires bk_common)
+
+if (CONFIG_ADK_UART_UTIL)
+    list(APPEND priv_requires audio_utils)
+endif()
 
 if (CONFIG_ADK_AEC_V3_ALGORITHM)
 
     if (CONFIG_ADK_AEC_V3_ALGORITHM_COMPONENT_V2)
         list(APPEND srcs
                 v2.0/aec_v3_algorithm_v2.c
-                aec_v3_stub.c
             )
         if (CONFIG_AEC_RUN_ON_M52)
             list(APPEND srcs
@@ -17,13 +21,12 @@ if (CONFIG_ADK_AEC_V3_ALGORITHM)
     else()
         list(APPEND srcs
                 v1.0/aec_v3_algorithm.c
-                aec_v3_stub.c
             )
     endif()
 
 endif()
 
-armino_component_register(SRCS "${srcs}" INCLUDE_DIRS "${incs}" PRIV_REQUIRES bk_common)
+armino_component_register(SRCS "${srcs}" INCLUDE_DIRS "${incs}" PRIV_REQUIRES ${priv_requires})
 
 if (CONFIG_ADK_AEC_V3_ALGORITHM)
 armino_build_get_property(armino_soc ARMINO_SOC)

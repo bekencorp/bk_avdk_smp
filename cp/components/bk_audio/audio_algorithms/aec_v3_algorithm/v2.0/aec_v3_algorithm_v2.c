@@ -80,6 +80,8 @@ static aec_m52_debug_stats_t s_aec_m52_dbg_stats = {0};
 /* AEC data dump depends on debug utils, so must config CONFIG_ADK_UTILS=y when dump aec data. */
 #if CONFIG_ADK_UTILS
 
+/* Raw headerless dump (mic/ref/out back to back). Disabled on purpose: the AEC
+ * dump now uses CONFIG_ADK_DEBUG_DUMP_UTIL, which adds a per-frame header. */
 //#define AEC_DATA_DUMP
 
 #ifdef AEC_DATA_DUMP
@@ -973,7 +975,7 @@ static bk_err_t _aec_v3_algorithm_open(audio_element_handle_t self)
     _aec_v3_resolve_uplink_layout(self, aec);
 
     //以下是参数调节示例,aec_init中都已经有默认值,可以直接先用默认值
-    if(aec->dual_ch)
+    if(aec->dual_ch && (aec->aec_cfg.ns_filter & 0x30))
     {
         aec->aec_cfg.init_flags |= AEC_DM_FLAG_MSK;
     }
@@ -1178,8 +1180,15 @@ static bk_err_t _aec_v3_algorithm_open(audio_element_handle_t self)
         delay_arr = NULL;
     }
     aec->aec_ctx->phs_s1     = 50;
-    aec->aec_ctx->ns_filter &= ~0x30;
-    BK_LOGD(TAG, "warning: close dual direction ns %x\r\n", aec->aec_ctx->ns_filter);
+    if (aec->dual_ch && (aec->aec_cfg.ns_filter & 0x30))
+    {
+        aec->aec_ctx->ns_filter |= 0x30;
+    }
+    else
+    {
+        aec->aec_ctx->ns_filter &= ~0x30;
+    }
+    BK_LOGD(TAG, "dual ns filter:0x%x (dual_ch:%d)\r\n", aec->aec_ctx->ns_filter, aec->dual_ch);
     BK_LOGD(TAG, "[%s] _aec_algorithm_open\n", audio_element_get_tag(self));
 
 #if CONFIG_AEC_RUN_ON_M52
