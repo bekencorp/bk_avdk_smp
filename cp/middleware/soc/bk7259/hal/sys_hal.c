@@ -660,7 +660,7 @@ __IRAM_SEC static bk_err_t sys_hal_set_cpu_bus_freq_clock(const sys_hal_cpu_bus_
 		cfg->ckdiv_cpu0, cfg->ckdiv_cpu1);
 }
 
-static pm_cpu_freq_e s_pre_cpu_freq = PM_CPU_FRQ_120M;
+static pm_cpu_freq_e s_pre_cpu_freq = PM_CPU_FRQ_XTAL;
 
 __IRAM_SEC static void sys_hal_set_ram_speed_by_cpu_freq(pm_cpu_freq_e cpu_bus_freq)
 {
