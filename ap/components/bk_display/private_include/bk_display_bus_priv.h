@@ -60,6 +60,12 @@ struct bk_display_bus_ctlr_t
      */
     bk_err_t (*rx_param)(bk_display_bus_ctlr_t *controller,
                          int lcd_cmd, void *param, uint16_t param_size);
+    /**
+     * Optional. Send a true DCS write packet (DT 0x05 / 0x15 / 0x39).
+     * DSI-only; buses whose command channel is not DCS leave this NULL.
+     */
+    bk_err_t (*tx_dcs_param)(bk_display_bus_ctlr_t *controller,
+                             int lcd_cmd, const void *param, uint16_t param_size);
 };
 
 /**

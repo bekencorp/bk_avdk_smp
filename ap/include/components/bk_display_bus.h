@@ -160,6 +160,33 @@ bk_err_t bk_display_bus_tx_param(bk_display_bus_handle_t handle,
                                  size_t param_size);
 
 /**
+ * @brief Send a true DCS write packet (DT 0x05 / 0x15 / 0x39).
+ *
+ * Same signature as ::bk_display_bus_tx_param(), but the command goes out as
+ * a DCS packet instead of a generic packet. Use this for standard DCS
+ * commands (0x10 / 0x11 / 0x28 / 0x29 / ...) on panels whose command decoder
+ * does not accept them as generic writes.
+ *
+ * Only the DSI backend implements this; other buses return
+ * ::BK_ERR_NOT_SUPPORT. Panel drivers normally do not call this directly:
+ * mark the entry with ::lcd_mipi_init_cmd_t::dcs and the panel-common init /
+ * off loops will use this path.
+ *
+ * @param[in] handle      Bus handle.
+ * @param[in] lcd_cmd     DCS command byte.
+ * @param[in] param       Optional payload buffer.
+ * @param[in] param_size  Size of @p param in bytes (0 = command only).
+ *
+ * @return BK_OK on success.
+ * @return BK_ERR_NULL_PARAM on NULL @p handle.
+ * @return BK_ERR_NOT_SUPPORT if the bus does not implement DCS writes.
+ */
+bk_err_t bk_display_bus_tx_dcs_param(bk_display_bus_handle_t handle,
+                                     int lcd_cmd,
+                                     const void *param,
+                                     size_t param_size);
+
+/**
  * @brief Send a command and read parameter bytes back from the panel.
  *
  * Direct counterpart of ::bk_lcd_panel_rx_param() for raw-API callers.
@@ -196,6 +223,39 @@ bk_err_t bk_display_bus_rx_param(bk_display_bus_handle_t handle,
  * @return AVDK_ERR_UNSUPPORTED for buses without a clock-source notion (SPI).
  */
 avdk_err_t bk_display_bus_set_clock_src(bk_display_bus_handle_t handle, dpu_clk_src_t clk_src);
+
+/**
+ * @brief DSI bus runtime control commands.
+ *
+ * Scoped to the MIPI-DSI bus backend: the DSI host owns a single command
+ * channel and a video/command operating mode, exposed here so panel authors
+ * never have to reach into the driver layer.
+ */
+typedef enum
+{
+    /** @brief Arm video (true) vs. command (false) operating mode.
+     *  @p arg is a @c const bool* . */
+    BK_DISPLAY_DSI_BUS_IOCTL_SET_VIDEO_MODE = 0,
+} bk_display_dsi_bus_ioctl_cmd_t;
+
+/**
+ * @brief Issue a DSI-bus runtime control command.
+ *
+ * Only meaningful for the MIPI-DSI bus backend. DSI-bridge panels
+ * (SN65DSI83, ...) whose internal PLL locks to the DSI clock lane must arm
+ * video mode before programming their I2C CSR so the clock lane keeps HS
+ * toggling; they do so through this entry point instead of a raw driver call.
+ *
+ * @param[in]     handle DSI bus handle.
+ * @param[in]     cmd    Command selector, see ::bk_display_dsi_bus_ioctl_cmd_t.
+ * @param[in,out] arg    Command argument; NULL for commands without a payload.
+ *
+ * @return AVDK_ERR_OK on success.
+ * @return AVDK_ERR_INVAL on NULL @p handle or (for SET_VIDEO_MODE) NULL @p arg.
+ * @return AVDK_ERR_UNSUPPORTED for an unknown @p cmd.
+ */
+avdk_err_t bk_display_dsi_bus_ioctl(bk_display_bus_handle_t handle,
+                                    bk_display_dsi_bus_ioctl_cmd_t cmd, void *arg);
 
 #ifdef __cplusplus
 }

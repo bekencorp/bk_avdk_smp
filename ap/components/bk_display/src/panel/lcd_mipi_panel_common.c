@@ -76,11 +76,19 @@ bk_err_t bk_lcd_mipi_default_init(bk_avdk_lcd_panel_t *panel)
             rtos_delay_milliseconds(((const uint8_t *)priv->panel->init_cmds[i].data)[0]);
             continue;
         }
-        AVDK_RETURN_ON_ERROR(bk_display_bus_tx_param(priv->bus_handle,
-                                                    (int)priv->panel->init_cmds[i].cmd,
-                                                    priv->panel->init_cmds[i].data,
-                                                    priv->panel->init_cmds[i].data_len),
-                             TAG, "send init command failed");
+        if (priv->panel->init_cmds[i].dcs) {
+            AVDK_RETURN_ON_ERROR(bk_display_bus_tx_dcs_param(priv->bus_handle,
+                                                            (int)priv->panel->init_cmds[i].cmd,
+                                                            priv->panel->init_cmds[i].data,
+                                                            priv->panel->init_cmds[i].data_len),
+                                 TAG, "send DCS init command failed");
+        } else {
+            AVDK_RETURN_ON_ERROR(bk_display_bus_tx_param(priv->bus_handle,
+                                                        (int)priv->panel->init_cmds[i].cmd,
+                                                        priv->panel->init_cmds[i].data,
+                                                        priv->panel->init_cmds[i].data_len),
+                                 TAG, "send init command failed");
+        }
     }
 
     return BK_OK;
@@ -110,11 +118,19 @@ bk_err_t bk_lcd_mipi_default_off(bk_avdk_lcd_panel_t *panel)
             rtos_delay_milliseconds(((const uint8_t *)priv->panel->off_cmds[i].data)[0]);
             continue;
         }
-        AVDK_RETURN_ON_ERROR(bk_display_bus_tx_param(priv->bus_handle,
-                                                    (int)priv->panel->off_cmds[i].cmd,
-                                                    priv->panel->off_cmds[i].data,
-                                                    priv->panel->off_cmds[i].data_len),
-                             TAG, "send off command failed");
+        if (priv->panel->off_cmds[i].dcs) {
+            AVDK_RETURN_ON_ERROR(bk_display_bus_tx_dcs_param(priv->bus_handle,
+                                                            (int)priv->panel->off_cmds[i].cmd,
+                                                            priv->panel->off_cmds[i].data,
+                                                            priv->panel->off_cmds[i].data_len),
+                                 TAG, "send DCS off command failed");
+        } else {
+            AVDK_RETURN_ON_ERROR(bk_display_bus_tx_param(priv->bus_handle,
+                                                        (int)priv->panel->off_cmds[i].cmd,
+                                                        priv->panel->off_cmds[i].data,
+                                                        priv->panel->off_cmds[i].data_len),
+                                 TAG, "send off command failed");
+        }
     }
 
     return BK_OK;

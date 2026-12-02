@@ -105,6 +105,19 @@ uint16_t mipi_dsi_gen_write(uint16_t data_len, const uint8_t *data);
 uint16_t mipi_dsi_gen_write_dcs_command(int lcd_cmd, const void *param, uint8_t param_size);
 
 /**
+ * @brief Send a true DCS write packet (DT 0x05 / 0x15 / 0x39).
+ *
+ * Unlike mipi_dsi_gen_write_dcs_command() which emits generic packets, this
+ * emits DCS packets. Some panel ICs (e.g. R63350) only decode 0x11/0x29 when
+ * they arrive as DCS packets.
+ *
+ * @param[in] data_len Number of bytes in @p data (1, 2 or >3).
+ * @param[in] data     First byte is the DCS command, the rest is payload.
+ * @return DWC host status word.
+ */
+uint16_t mipi_dsi_dcs_write(uint8_t data_len, const uint8_t *data);
+
+/**
  * @brief Issue a DCS read and wait for the response.
  *
  * @param[in]  cmd            DCS command byte.

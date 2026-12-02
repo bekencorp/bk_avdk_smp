@@ -99,6 +99,23 @@ static bk_err_t dsi_tx_param(bk_display_bus_ctlr_t *controller, int lcd_cmd,
     return BK_OK;
 }
 
+/* True DCS write (DT 0x05 / 0x15 / 0x39). Some panel ICs only decode
+ * standard commands such as 0x11/0x29 when they arrive as DCS packets. */
+static bk_err_t dsi_tx_dcs_param(bk_display_bus_ctlr_t *controller, int lcd_cmd,
+                                 const void *param, uint16_t param_size)
+{
+    uint8_t cmd_data[param_size + 1];
+
+    (void)controller;
+    cmd_data[0] = (uint8_t)lcd_cmd;
+    if (param != NULL && param_size != 0) {
+        os_memcpy(cmd_data + 1, param, param_size);
+    }
+
+    mipi_dsi_dcs_write((uint8_t)(param_size + 1), cmd_data);
+    return BK_OK;
+}
+
 static bk_err_t dsi_rx_param(bk_display_bus_ctlr_t *controller, int lcd_cmd,
                              void *param, uint16_t param_size)
 {
@@ -176,6 +193,7 @@ avdk_err_t bk_display_dsi_bus_new(bk_display_bus_handle_t *handle, bk_display_ds
     bus->ops.set_clock_src = bk_display_dsi_set_clock_src;
     bus->ops.delete = bk_display_dsi_bus_delete;
     bus->ops.tx_param = dsi_tx_param;
+    bus->ops.tx_dcs_param = dsi_tx_dcs_param;
     bus->ops.rx_param = dsi_rx_param;
 
     bk_pm_module_vote_power_ctrl(PM_POWER_SUB_DOMAIN_MIPI_DSI, PM_POWER_MODULE_STATE_ON);
@@ -191,4 +209,20 @@ avdk_err_t bk_display_dsi_bus_new(bk_display_bus_handle_t *handle, bk_display_ds
 
     *handle = &(bus->ops);
     return AVDK_ERR_OK;
+}
+
+avdk_err_t bk_display_dsi_bus_ioctl(bk_display_bus_handle_t handle,
+                                    bk_display_dsi_bus_ioctl_cmd_t cmd, void *arg)
+{
+    AVDK_RETURN_ON_FALSE(handle, AVDK_ERR_INVAL, TAG, AVDK_ERR_INVAL_NULL_TEXT);
+
+    switch (cmd) {
+    case BK_DISPLAY_DSI_BUS_IOCTL_SET_VIDEO_MODE:
+        AVDK_RETURN_ON_FALSE(arg, AVDK_ERR_INVAL, TAG, "arg is NULL");
+        /* 0 == VIDMODE (stream pixels), 1 == CMDMODE (exchange DCS). */
+        mipi_dsi_video_mode_set(*(const bool *)arg);
+        return AVDK_ERR_OK;
+    default:
+        return AVDK_ERR_UNSUPPORTED;
+    }
 }

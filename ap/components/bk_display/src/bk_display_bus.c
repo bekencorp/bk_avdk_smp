@@ -66,6 +66,18 @@ bk_err_t bk_display_bus_tx_param(bk_display_bus_handle_t handle,
     return handle->tx_param(handle, lcd_cmd, param, (uint16_t)param_size);
 }
 
+bk_err_t bk_display_bus_tx_dcs_param(bk_display_bus_handle_t handle,
+                                     int lcd_cmd,
+                                     const void *param,
+                                     size_t param_size)
+{
+    AVDK_RETURN_ON_FALSE(handle, BK_ERR_NULL_PARAM, TAG, AVDK_ERR_INVAL_NULL_TEXT);
+    if (handle->tx_dcs_param == NULL) {
+        return BK_ERR_NOT_SUPPORT;
+    }
+    return handle->tx_dcs_param(handle, lcd_cmd, param, (uint16_t)param_size);
+}
+
 bk_err_t bk_display_bus_rx_param(bk_display_bus_handle_t handle,
                                  int lcd_cmd,
                                  void *param,

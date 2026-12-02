@@ -129,6 +129,8 @@ typedef struct
     uint8_t cmd;
     const void *data;
     uint8_t data_len;
+    bool dcs;       /**< true: send as a DCS packet (DT 0x05/0x15/0x39);
+                         false/omitted: generic packet (default) */
 } lcd_mipi_init_cmd_t;
 
 /**
