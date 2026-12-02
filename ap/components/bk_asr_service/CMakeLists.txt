@@ -41,12 +41,25 @@ if (CONFIG_BEKEN_KWS)
 	endif()
 
 	if (CONFIG_BEKEN_KWS_MODEL_FROM_UDISK)
-		set(LIB_KWS_MODEL_FILE_PATH "${KWS_MODEL_LIB_DIR}/libkws_model_vfs.a")
-		message(STATUS "KWS model lib: ${LIB_KWS_MODEL_FILE_PATH} (VFS/file)")
+		set(KWS_MODEL_LIB_NAME "libkws_model_vfs.a")
+		set(KWS_MODEL_LIB_DESC "VFS/file")
 	else()
-		set(LIB_KWS_MODEL_FILE_PATH "${KWS_MODEL_LIB_DIR}/libkws_model.a")
-		message(STATUS "KWS model lib: ${LIB_KWS_MODEL_FILE_PATH} (built-in array)")
+		set(KWS_MODEL_LIB_NAME "libkws_model.a")
+		set(KWS_MODEL_LIB_DESC "built-in array")
 	endif()
+
+	# A project may carry its own copy of the model lib under
+	# <project>/ap/bk_asr_service; when the matching variant is present there it
+	# takes priority over the copy shipped with this component, so projects can
+	# swap models without patching the SDK.
+	armino_build_get_property(KWS_PROJECT_DIR PROJECT_DIR)
+	if (KWS_PROJECT_DIR AND EXISTS "${KWS_PROJECT_DIR}/ap/bk_asr_service/${KWS_MODEL_LIB_NAME}")
+		set(KWS_MODEL_LIB_DIR "${KWS_PROJECT_DIR}/ap/bk_asr_service")
+		set(KWS_MODEL_LIB_DESC "${KWS_MODEL_LIB_DESC}, project override")
+	endif()
+
+	set(LIB_KWS_MODEL_FILE_PATH "${KWS_MODEL_LIB_DIR}/${KWS_MODEL_LIB_NAME}")
+	message(STATUS "KWS model lib: ${LIB_KWS_MODEL_FILE_PATH} (${KWS_MODEL_LIB_DESC})")
 
 endif()
 

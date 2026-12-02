@@ -93,6 +93,7 @@ typedef struct {
 extern int bk_kws_register_model_file_ops(const bk_kws_model_file_ops_t *ops);
 extern int bk_kws_set_model_from_file(KWS_MODED_TYPE model_id, const char *path);
 extern int bk_kws_set_model_from_array(KWS_MODED_TYPE model_id);
+extern int bk_kws_set_model_from_array_psram(KWS_MODED_TYPE model_id);
 
 /* Alignment requirements specified by bk_kws.h. */
 #define KWS_ARENA_ALIGN     32u
@@ -173,6 +174,11 @@ int bk_tflite_asr_set_model_from_file(int model_id, const char *path)
 int bk_tflite_asr_set_model_from_array(int model_id)
 {
     return bk_kws_set_model_from_array(bk_tflite_asr_to_kws_model_id(model_id));
+}
+
+int bk_tflite_asr_set_model_array_to_psram(int model_id)
+{
+    return bk_kws_set_model_from_array_psram(bk_tflite_asr_to_kws_model_id(model_id));
 }
 
 int bk_tflite_asr_switch_model(int model_id)
@@ -326,6 +332,16 @@ static const struct cli_command kws_cmds[] = {
 };
 #endif
 
+void bk_tflite_asr_cli_register(void)
+{
+#if CONFIG_CLI
+    if (!s_kws_cli_registered) {
+        cli_register_commands(kws_cmds, (int)(sizeof(kws_cmds) / sizeof(kws_cmds[0])));
+        s_kws_cli_registered = true;
+    }
+#endif
+}
+
 int bk_tflite_asr_init(void)
 {
     if (s_kws_initialized) {
@@ -334,12 +350,7 @@ int bk_tflite_asr_init(void)
     }
 
     bkkws_auth_set_host_ops(&s_auth_host_ops);
-#if CONFIG_CLI
-    if (!s_kws_cli_registered) {
-        cli_register_commands(kws_cmds, (int)(sizeof(kws_cmds) / sizeof(kws_cmds[0])));
-        s_kws_cli_registered = true;
-    }
-#endif
+    bk_tflite_asr_cli_register();
 
     uint32_t arena_sz   = bk_kws_get_tflm_buf_size();
     uint32_t scratch_sz = bk_kws_get_npu_scratch_size();

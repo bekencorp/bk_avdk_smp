@@ -33,8 +33,10 @@ typedef struct {
 int bk_tflite_asr_register_model_file_ops(const bk_tflite_asr_model_file_ops_t *ops);
 int bk_tflite_asr_set_model_from_file(int model_id, const char *path);
 int bk_tflite_asr_set_model_from_array(int model_id);
+int bk_tflite_asr_set_model_array_to_psram(int model_id);
 int bk_tflite_asr_switch_model(int model_id);
 
+void bk_tflite_asr_cli_register(void);
 int bkkws_auth_set_default_cred(const char *id, const char *key);
 typedef enum {
     BK_KWS_NONE = 0,
