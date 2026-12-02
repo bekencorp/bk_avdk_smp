@@ -1654,6 +1654,10 @@ int bk_cli_init(void)
 
 #endif// CONFIG_CODE_SIZE_OPTIMIZE
 
+#if CONFIG_FACTORY_NAND_AGENT
+	cli_nand_agent_init();
+#endif
+
 #if (CONFIG_MAC802154_ENABLE)
 	cli_mac802154_init();
 #endif

@@ -44,6 +44,19 @@ menu "Bk_cli"
 			help
 				Enable BK Reg read/write
 
+		config FACTORY_NAND_AGENT
+			depends on CLI && !AT && !WIFI6_IP_DEBUG
+			depends on NAND_HOST_AGENT
+			bool "Enable the factory NAND agent command"
+			default n
+			help
+				Adds the 'nand_agent' command that mutes the CP console,
+				runs one NAND provisioning session with the host on
+				UART0, and restores the console afterwards. Factory
+				firmware only; never enable it in product firmware.
+				AT and WiFi MAC debug must be disabled because both can
+				write UART0 directly, bypassing the console mute.
+
 		config BKREG_SHOW_CALI
 			depends on BKREG
 			bool "Enable Show Cali Table"

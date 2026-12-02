@@ -107,6 +107,8 @@ int cli_peri_init(void);
 int cli_event_init(void);
 int cli_reg_init(void);
 
+int cli_nand_agent_init(void);
+
 int cli_at_init(void);
 int cli_mbedtls_init(void);
 int cli_otp_init(void);

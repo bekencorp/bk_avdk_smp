@@ -5,6 +5,12 @@ list(APPEND incs
 	.
 	)
 
+# Factory CP image: the NAND host agent source lives in the AP tree and is
+# compiled into the project component; the command only needs its header.
+if (CONFIG_NAND_HOST_AGENT)
+	list(APPEND incs "${ARMINO_PATH}/../ap/components/dhara")
+endif()
+
 if (CONFIG_CLI_USER_CONFIG)
 list(APPEND incs ${CONFIG_CLI_USER_CONFIG_DIR})
 endif()
@@ -145,6 +151,10 @@ endif()
 
 if (CONFIG_MPC_TEST)
 	list(APPEND srcs cli_mpc.c)
+endif()
+
+if (CONFIG_FACTORY_NAND_AGENT)
+	list(APPEND srcs cli_nand_agent.c)
 endif()
 
 if (CONFIG_PRRO_TEST)
