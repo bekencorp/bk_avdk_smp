@@ -36,6 +36,13 @@ enum tfm_ap_boot_reason {
  * AP SysCfg (clock/EMA/freq) through the NS alias. Returns 0 on success. */
 int psa_ap_secure_sys_open(void);
 
+/* Close the AP SYS/AHBP Non-Secure window after the AP power domain goes down,
+ * so the next psa_ap_secure_sys_open() re-applies the AP PPHS through the
+ * Secure alias. Must be called after the domain is powered down. Returns 0 on
+ * success or a negative error when the AP domain is still up or another secure
+ * AP operation is in progress (no state is changed then). */
+int psa_ap_secure_sys_close(void);
+
 /* Perform the remaining Secure-privilege AP start step: install the verified
  * boot shim. The AP MPC/PPHS must already be applied via psa_ap_secure_sys_open,
  * the AP power domain up (driven by CP NS) and both AP cores held in reset. The

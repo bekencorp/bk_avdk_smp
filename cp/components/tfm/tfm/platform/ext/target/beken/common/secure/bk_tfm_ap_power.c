@@ -34,10 +34,12 @@ void tfm_hal_ap_dma_init(void);
 #define AON_PMU_NS_BASE   SOC_GET_NS_ADDR(SOC_AON_PMU_REG_BASE)
 #define SYS_AHBP_NS_BASE  SOC_GET_NS_ADDR(SOC_SYS_AHBP_REG_BASE)
 
-/* Set once the AP PPHS has been applied. From then on the AP SYS/AHBP window is
- * Non-Secure and the secure world must reach it through the NS alias; the PPHS
- * state survives an AP power cycle, so a repeated open (for example after the
- * AP MBIST sweep already opened the domain) must not use the Secure alias. */
+/* Set once the AP PPHS has been applied in the current AP power cycle. From
+ * then on the AP SYS/AHBP window is Non-Secure and the secure world must reach
+ * it through the NS alias; a repeated open within the same power cycle (for
+ * example after the AP MBIST sweep already opened the domain) must not use the
+ * Secure alias. The AP PPHS is reset with the AP power domain, so
+ * bk_ap_sys_secure_close() clears this latch when the domain goes down. */
 static bool s_ap_sys_is_ns;
 
 #if CONFIG_AP_MBIST_NSC
@@ -86,9 +88,10 @@ int bk_ap_sys_secure_open(void)
 	/* Enable the AP AHBP peripheral clocks before touching the AP MPC/PPHS. The
 	 * AP MPC controllers and the PPHS live on the AP AHBP sub-bus, which is
 	 * unclocked right after the domain powers up; accessing them first raises a
-	 * bus fault. The AP SYS region is Secure on the first call, so the AHBP
-	 * clock register is written through the Secure alias; once PPHS has run the
-	 * window is Non-Secure and every later call must use the NS alias. */
+	 * bus fault. The AP SYS region is Secure on the first call after the AP
+	 * domain powers up, so the AHBP clock register is written through the
+	 * Secure alias; once PPHS has run the window is Non-Secure and every later
+	 * call in the same power cycle must use the NS alias. */
 	*(volatile uint32_t *)((s_ap_sys_is_ns ? SYS_AHBP_NS_BASE :
 				SOC_SYS_AHBP_REG_BASE) + (0xAu << 2)) = 0xFFFFFFFFu;
 	__DSB();
@@ -113,6 +116,25 @@ int bk_ap_sys_secure_open(void)
 	__DSB();
 	__ISB();
 
+	return 0;
+}
+
+int bk_ap_sys_secure_close(void)
+{
+	/* The AP-side PPHS lives in the AP power domain and is reset with it, so
+	 * the cached Non-Secure state is only invalid once the domain is actually
+	 * down. Refuse the call while the domain is still up: the latch then still
+	 * describes a valid PPHS state, and clearing it early would make the next
+	 * open touch the Non-Secure window through the Secure alias (bus fault at
+	 * the first AHBP clock write). Callers run this after the AP power-down
+	 * sequence and before the next power-on. This only updates retained Secure
+	 * RAM, so it is safe even after the AP rail is cut. */
+	if (bk_ap_domain_is_on()) {
+		return -1;
+	}
+
+	s_ap_sys_is_ns = false;
+	__DMB();
 	return 0;
 }
 

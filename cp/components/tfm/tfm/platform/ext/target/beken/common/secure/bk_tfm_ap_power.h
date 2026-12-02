@@ -41,6 +41,13 @@ int bk_ap_domain_and_reset_ready(void);
  * access. Returns 0 on success, negative on failure. */
 int bk_ap_sys_secure_open(void);
 
+/* Close the AP SYS/AHBP Non-Secure window after the AP power domain goes down.
+ * The AP-side PPHS is reset with the power domain, so the next power-on must
+ * open the window through the Secure alias again. Must be called after the
+ * domain is powered down; returns 0 on success and -1 (without changing any
+ * state) while the domain is still up. */
+int bk_ap_sys_secure_close(void);
+
 /* Install the verified boot shim into the reserved Secure RAM block. The AP
  * MPC/PPHS must already be applied via bk_ap_sys_secure_open(). The AP core is
  * left in reset. Returns 0 and the shim boot address on success. */

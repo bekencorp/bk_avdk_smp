@@ -90,6 +90,20 @@ __tz_c_veneer int psa_ap_secure_sys_open(void)
 	return rc;
 }
 
+__tz_c_veneer int psa_ap_secure_sys_close(void)
+{
+	int rc;
+
+	if (ap_prepare_lock() != AP_SEC_OK) {
+		return AP_SEC_ERR_BUSY;
+	}
+
+	rc = (bk_ap_sys_secure_close() == 0) ? AP_SEC_OK : AP_SEC_ERR_STATE;
+
+	ap_prepare_unlock();
+	return rc;
+}
+
 __tz_c_veneer int psa_ap_secure_prepare(uint32_t boot_reason)
 {
 	uint32_t boot_addr = 0u;
