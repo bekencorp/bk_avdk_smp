@@ -19,6 +19,11 @@ menu "CSI Camera"
         bool "Enable CSI_F58"
         default n
 
+    config CSI_JXF37C
+        depends on CSI_CAMERA
+        bool "Enable CSI_JXF37C"
+        default n
+
     config CSI_GC2053
         depends on CSI_CAMERA
         bool "Enable CSI_GC2053"
