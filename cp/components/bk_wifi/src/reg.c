@@ -1811,8 +1811,9 @@ bool regd_chan_available(int freq, const char *alpha2)
 		if (alpha2_equal(alpha2, (char *)country->alpha2)) {
 			regdom = regdb_get_country(regdb, country);
 			if (!regdom) {
-				WIFI_LOGE("OOM\n");
-				return false;
+				/* cannot judge without regdomain, do not block */
+				WIFI_LOGW("%s: OOM, allow freq %d\n", __func__, freq);
+				return true;
 			}
 			ret = __regd_chan_available(wiphy, regdom, chan);
 			os_free(regdom);
@@ -1821,7 +1822,14 @@ bool regd_chan_available(int freq, const char *alpha2)
 		country++;
 	}
 
-	return ret;
+	/*
+	 * Country code not found in regdb (e.g. "EU", "XZ" or a garbled IE).
+	 * Linux cfg80211 ignores such a hint instead of disabling channels,
+	 * so do not reject the BSS here.
+	 */
+	WIFI_LOGW("%s: country %c%c not in regdb, allow freq %d\n",
+		  __func__, alpha2[0], alpha2[1], freq);
+	return true;
 }
 
 static void handle_band(struct wiphy *wiphy,
