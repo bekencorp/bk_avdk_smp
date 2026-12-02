@@ -38,6 +38,11 @@
 #define GET_BIT_VAL(val, bit)            ((val >> bit) & 1)
 #define SET_BIT_VAL(val, bit, new_val)   ((val & (~ (1 << bit)))|(new_val << bit))
 
+/* POR threshold latch, shared with the BL2 startup:
+ * defines a file-local sys_config_por() on top of SYSTEM_BASE_ADDR. */
+#define POR_SYS_REG_BASE  SYSTEM_BASE_ADDR
+#include "sys_config_por_bk7259.h"
+
 #define TFM_STRINGIFY_(x)   #x
 #define TFM_STRINGIFY(x)    TFM_STRINGIFY_(x)
 
@@ -235,6 +240,8 @@ __NO_RETURN ENTRY_SECTION __attribute__((naked)) void Reset_Handler(void)
         :
         : "r0", "r1", "r2", "memory"
     );
+
+    sys_config_por();
 
     __set_MSPLIM((uint32_t)(&__STACK_LIMIT));
 

@@ -22,7 +22,8 @@
 #define BL2_SYS_ANA_REG10_ADDR         (BL2_SOC_SYS_REG_BASE + (0x4aU << 2))
 #define BL2_SYS_CPU_CLK_DIV_MODE1_ADDR (BL2_SOC_SYS_REG_BASE + (0x8U << 2))
 #define BL2_SYS_CPU_DEVICE_CLK_EN_ADDR (BL2_SOC_SYS_REG_BASE + (0xcU << 2))
-#define BL2_SYS_CPU_ANASPI_FREQ_ADDR   (BL2_SOC_SYS_REG_BASE + (0xbU << 2))
+#define BL2_SYS_ANAREG_STAT_ADDR       (BL2_SOC_SYS_REG_BASE + (0x3aU << 2))
+#define BL2_SYS_ANAREGB_STAT_ADDR      (BL2_SOC_SYS_REG_BASE + (0x3bU << 2))
 
 #define BL2_CLK_CORE_480M              3U
 #define BL2_CLK_FLASH_240M             2U
@@ -80,9 +81,16 @@ static void bl2_set_analog_reg_value(uint32_t addr, uint32_t value)
     uint32_t idx = bl2_get_analog_reg_idx(addr);
 
     REG_WRITE(addr, value);
-    bl2_clock_delay(10);
-    while (REG_READ(BL2_SYS_CPU_ANASPI_FREQ_ADDR) &
-           (1U << (idx + 8U))) {
+
+    /* Wait for the analog SPI transfer to complete via sys reg 0x3a
+     * (ANAREG_STAT) / 0x3b[31] (ANAREGB_STAT), same as the middleware
+     * sys_ll_set_analog_reg_value(). */
+    if (idx < 32U) {
+        while (REG_READ(BL2_SYS_ANAREG_STAT_ADDR) & (1U << idx)) {
+        }
+    } else {
+        while (REG_READ(BL2_SYS_ANAREGB_STAT_ADDR) & (1U << 31U)) {
+        }
     }
 }
 
@@ -240,13 +248,19 @@ void bl2_clock_analog_early_init(void)
     bl2_analog_set(BL2_ANALOG_REG2, 0x04248050);
     bl2_analog_set(BL2_ANALOG_REG3, 0xC5F00B88);
     bl2_analog_set(BL2_ANALOG_REG4, 0x9FC9A7F0);
-    bl2_analog_set(BL2_ANALOG_REG9, 0x57E627E6);
+    /* 0x49[15] vporsel: keep the value configured by sys_config_por(). */
+    val = bl2_analog_get(BL2_ANALOG_REG9);
+    val = (val & 0x8000U) | (0x57E627E6 & ~0x8000U);
+    bl2_analog_set(BL2_ANALOG_REG9, val);
 
     bl2_analog_set(BL2_ANALOG_REG10, 0x786BC867 | (1U << 9));
-    bl2_analog_set(BL2_ANALOG_REG11, 0xC3DD4587);
+    /* 0x4b[14:13] vbatdetsel: keep the value configured by sys_config_por(). */
+    val = bl2_analog_get(BL2_ANALOG_REG11);
+    val = (val & 0x6000U) | (0xC3DD4587 & ~0x6000U);
+    bl2_analog_set(BL2_ANALOG_REG11, val);
     bl2_analog_set(BL2_ANALOG_REG12, 0x346E9878);
     bl2_analog_set(BL2_ANALOG_REG13, 0x346E9858);
-    bl2_analog_set(BL2_ANALOG_REG14, 0xF4E670EE);
+    bl2_analog_set(BL2_ANALOG_REG14, 0x74E670EE);
     bl2_analog_set(BL2_ANALOG_REG15, 0);
     bl2_analog_set(BL2_ANALOG_REG16, 0x9E436000);
     bl2_analog_set(BL2_ANALOG_REG19, 0xEE1D8033);

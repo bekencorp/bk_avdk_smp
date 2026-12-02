@@ -28,6 +28,11 @@
 #include "deepsleep_fastboot_bl2.h"
 #include <soc/soc.h>
 
+/* POR threshold latch, shared with the secure image startup:
+ * defines a file-local sys_config_por() on top of SOC_SYS_REG_BASE. */
+#define POR_SYS_REG_BASE  SOC_SYS_REG_BASE
+#include "sys_config_por_bk7259.h"
+
 #define ENTRY_SECTION  __attribute__((section(".fix.reset_entry")))
 #define BL2_STRINGIFY_(x) #x
 #define BL2_STRINGIFY(x)  BL2_STRINGIFY_(x)
@@ -227,6 +232,7 @@ const VECTOR_TABLE_Type __VECTOR_IRAM[] __VECTOR_IRAM_ATTRIBUTE = {
     0,                                        /* Interrupt 3 */
     UART_InterruptHandler,                    /* Interrupt 4 */
 };
+
 __NO_RETURN ENTRY_SECTION __attribute__((naked)) void Reset_Handler(void)
 {
     __asm volatile(
@@ -251,6 +257,7 @@ __NO_RETURN ENTRY_SECTION __attribute__((naked)) void Reset_Handler(void)
 
 __NO_RETURN ENTRY_SECTION void Reset_Handler_C(void)
 {
+    sys_config_por();
     /* CMSIS System Initialization */
     SystemInit();
 
