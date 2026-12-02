@@ -138,7 +138,8 @@ bk_err_t bk_nand_ftl_init(qspi_id_t id)
 	dhara_map_init(&c->map, &c->nand, c->page_buf, (uint8_t)CONFIG_NAND_FTL_GC_RATIO);
 
 	dhara_error_t err = DHARA_E_NONE;
-	if (dhara_map_resume(&c->map, &err) < 0) {
+	int resume = dhara_map_resume(&c->map, &err);
+	if (resume < 0) {
 		/* No valid stored state: an empty map is ready. First write (or a
 		 * host/FatFS mkfs) will lay down a fresh filesystem. On a never-used
 		 * device dhara_map_resume() reports DHARA_E_TOO_BAD simply because it
@@ -314,9 +315,15 @@ bk_err_t bk_nand_ftl_format(qspi_id_t id)
 	os_memset(c->meta_cache, 0, sizeof(*c->meta_cache) * NAND_FTL_META_CACHE_ENTRIES);
 	c->meta_cache_next = 0;
 
+	/* Logical format: drop the map and persist an empty checkpoint. Physical
+	 * blocks are erased on demand when Dhara reuses them, which leaves the
+	 * factory/runtime bad-block markers intact. bk_nand_ftl_wipe() is the
+	 * explicit full-erase path for factory provisioning. */
 	dhara_map_clear(&c->map);
+	dhara_journal_clear(&c->map.journal);
 	dhara_error_t err = DHARA_E_NONE;
 	int ret = dhara_map_sync(&c->map, &err);
+
 	rtos_unlock_recursive_mutex(&c->lock);
 
 	if (ret < 0) {
@@ -325,6 +332,74 @@ bk_err_t bk_nand_ftl_format(qspi_id_t id)
 	}
 	FTL_LOGI("formatted (map cleared)\r\n");
 	return BK_OK;
+}
+
+bk_err_t bk_nand_ftl_wipe(qspi_id_t id)
+{
+	struct nand_ftl_ctx *c = nand_ftl_get(id);
+	if (!c || !c->inited) {
+		return BK_ERR_STATE;
+	}
+
+	rtos_lock_recursive_mutex(&c->lock);
+
+	/* Deciding which blocks are bad must happen before the erase: block erase
+	 * resets the spare area to 0xFF, which would erase the factory marker and
+	 * silently turn a bad block into an apparently good one. */
+	uint32_t bad = 0;
+	for (uint32_t b = 0; b < c->nand.num_blocks; b++) {
+		if (dhara_nand_is_bad(&c->nand, b)) {
+			bad++;
+		}
+	}
+
+	uint32_t fail = 0;
+	for (uint32_t b = 0; b < c->nand.num_blocks; b++) {
+		if (nand_ftl_bad_get(c, b)) {
+			continue;
+		}
+		if (bk_qspi_flash_nand_block_erase(c->id, nand_ftl_phys_block(c, b)) != BK_OK) {
+			/* Retire the block instead of leaving a known-bad one in use. */
+			nand_ftl_bad_set(c, b);
+			nand_ftl_good_clear(c, b);
+			(void)bk_qspi_flash_nand_mark_bad(c->id, nand_ftl_phys_block(c, b));
+			fail++;
+		}
+	}
+
+	/* Erase clears main + spare, so every cached metadata and "known good"
+	 * hint is stale. Keep bad_bitmap: those blocks stay retired. */
+	os_memset(c->good_bitmap, 0, c->bad_bitmap_bytes);
+	os_memset(c->meta_cache, 0, sizeof(*c->meta_cache) * NAND_FTL_META_CACHE_ENTRIES);
+	c->meta_cache_next = 0;
+	/* dhara_map_init() only re-initialises the journal; the used-sector
+	 * counter lives in the map and must be cleared explicitly. */
+	dhara_map_init(&c->map, &c->nand, c->page_buf, (uint8_t)CONFIG_NAND_FTL_GC_RATIO);
+	/* dhara_map_init() resets the journal with a guessed bad-block count
+	 * (num_blocks >> 6). Seed it with what we actually found, otherwise
+	 * dhara_map_capacity() promises space that retired blocks removed: a used
+	 * part can carry far more bad blocks than the guess by the time it is
+	 * wiped. bb_current is zero after the reset, so bb_last is the estimate
+	 * dhara_journal_capacity() will use. The packager budgets a fixed reserve
+	 * (mk_spnd_merged_bin.py: the 10-block GD5F05M7 datasheet maximum plus 10
+	 * blocks for blocks retired at wipe/runtime), so bad+fail above that leaves
+	 * the device smaller than the packaged image and is reported by the agent
+	 * as a capacity failure rather than an unexplained 0x06 status. */
+	if (bad + fail > c->map.journal.bb_last) {
+		c->map.journal.bb_last = bad + fail;
+	}
+	c->map.count = 0;
+	dhara_journal_clear(&c->map.journal);
+	dhara_error_t err = DHARA_E_NONE;
+	int ret = dhara_map_sync(&c->map, &err);
+
+	rtos_unlock_recursive_mutex(&c->lock);
+
+	FTL_LOGI("wiped: %u blocks, %u bad skipped, %u erase errors, sync %d\r\n",
+		 c->nand.num_blocks, bad, fail, ret);
+	/* Every block bad or failing usually means write protection or a dead
+	 * part; retiring a few blocks is the expected outcome of a wipe. */
+	return (ret < 0 || (bad + fail) == c->nand.num_blocks) ? BK_FAIL : BK_OK;
 }
 
 bk_err_t bk_nand_ftl_inject_bad(qspi_id_t id, uint32_t block)

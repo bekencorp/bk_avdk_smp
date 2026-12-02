@@ -43,4 +43,49 @@ menu "Dhara NAND FTL"
 			real write. Higher values keep more free space (higher usable
 			capacity) at the cost of slower, less predictable writes. Always
 			use the same value for a given formatted device.
+
+	config NAND_HOST_AGENT
+		bool "Enable host-compatible QSPI NAND provisioning agent"
+		depends on DHARA_FTL
+		default n
+		help
+			Factory-only agent that speaks the host tool's existing
+			QSPI NAND provisioning frames (App short frames, BootROM
+			basic frames and BootROM flash long frames) and writes the
+			host-supplied 4KB chunks through the Dhara FTL. The host
+			address is mapped to a logical sector with
+			lba = addr / 512. Do not enable this in product firmware.
+
+	config NAND_HOST_AGENT_TASK_PRIORITY
+		int "Host-compatible NAND agent task priority"
+		depends on NAND_HOST_AGENT
+		default 7
+		range 0 9
+		help
+			Beken task priority of the NAND agent session task. The
+			Beken priority space is inverted (native =
+			configMAX_PRIORITIES-1-p), so a SMALLER value means a
+			HIGHER real priority and 0 is the highest.
+
+			The task polls an 8 KiB ring fed by the UART RX interrupt
+			and the host waits for each ACK before sending the next
+			frame, so a preempted task does not lose bytes, it only
+			adds ACK latency. The default (7, BEKEN_APPLICATION_PRIORITY)
+			keeps it below the worker and Wi-Fi tasks while busy-polling.
+
+	config NAND_FACTORY_WIPE
+		bool "Wipe the NAND FTL partition at boot (standalone wipe firmware)"
+		depends on NAND_HOST_AGENT
+		default n
+		help
+			Bring the FTL up and erase every good block (preserving the
+			bad-block markers) before the host agent can accept a
+			session. Intended for the dedicated wipe image built with
+			`tools/factory_image/make_factory_build.sh factory_wipe`,
+			which builds with BK_CONFIG_FILE=wipe and then patches this
+			symbol into the generated sdkconfig. Passing
+			BK_CONFIG_FILE=factory_wipe to dbuild.sh only renames the
+			sdkconfig and leaves this symbol off, so the image would not
+			erase anything. Destructive; never enable it in the normal
+			factory or product images.
 endmenu
