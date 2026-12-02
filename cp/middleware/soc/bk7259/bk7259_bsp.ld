@@ -232,6 +232,15 @@ SECTIONS
       __a_init_end = .;
     } > FLASH
 
+    /* Factory CP image drives the external QSPI SPI-NAND itself; the device
+     * descriptor registry lives in this section (see qspi_nand_dev.h). */
+    .qspi_nand_device_list ALIGN(4) : ALIGN(4)
+    {
+      __qspi_nand_device_array_start = .;
+      KEEP(*(.qspi_nand_device_list.*))
+      __qspi_nand_device_array_end = .;
+    } > FLASH
+
     .avdk_ipc :
     {
       __start_ipc_chan_reg = .;

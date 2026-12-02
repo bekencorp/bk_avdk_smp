@@ -526,6 +526,13 @@ uint32_t sys_drv_psram_disckg_with_id(uint32_t id, uint32_t value);
 uint32_t sys_drv_set_psram_pad_latch(uint32_t value);
 /**  psram End **/
 
+/**  qspi Start **/
+/* QSPI0/QSPI1 clock source/divider in the AP SYS_AHBP block. Used by the
+ * factory CP image to drive the external SPI-NAND on QSPI0. */
+void sys_drv_qspi_clk_sel(uint32_t id, uint32_t param);
+void sys_drv_qspi_set_src_clk_div(uint32_t id, uint32_t value);
+/**  qspi End **/
+
 /**  power Start **/
 bk_err_t sys_drv_power_xtal_rx_tx_anabuf_ctrl(pm_xtal_rx_tx_anabuf_state_e sleep_state);
 /**  power End **/

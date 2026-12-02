@@ -342,6 +342,22 @@ uint32_t sys_drv_psram_set_clkdiv_with_id(uint32_t id, uint32_t value)
 	return SYS_DRV_SUCCESS;
 }
 
+void sys_drv_qspi_clk_sel(uint32_t id, uint32_t param)
+{
+	uint32_t int_level = sys_drv_enter_critical();
+
+	sys_hal_qspi_clk_sel(id, param);
+	sys_drv_exit_critical(int_level);
+}
+
+void sys_drv_qspi_set_src_clk_div(uint32_t id, uint32_t value)
+{
+	uint32_t int_level = sys_drv_enter_critical();
+
+	sys_hal_qspi_set_src_clk_div(id, value);
+	sys_drv_exit_critical(int_level);
+}
+
 uint32_t sys_drv_psram_get_clk_config_with_id(uint32_t id, uint32_t *clk_sel, uint32_t *clk_div)
 {
 	uint32_t int_level = sys_drv_enter_critical();

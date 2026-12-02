@@ -30,6 +30,10 @@ menu "SoC Low-level Drivers"
 	source "${ARMINO_PATH}/middleware/driver/flash/Kconfig"
 	source "${ARMINO_PATH}/middleware/driver/general_dma/Kconfig"
 	source "${ARMINO_PATH}/middleware/driver/psram/Kconfig"
+	# Factory CP image drives the external QSPI SPI-NAND itself; reuse the AP
+	# controller/device Kconfigs instead of duplicating them under cp/.
+	source "${ARMINO_PATH}/../ap/middleware/driver/qspi/Kconfig"
+	source "${ARMINO_PATH}/../ap/components/dhara/Kconfig"
 	endmenu
 
 	menu "Analog & Audio HW"

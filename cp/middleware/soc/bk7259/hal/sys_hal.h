@@ -76,6 +76,14 @@ uint32_t sys_hal_flash_get_clk_div(void);
 
 /** Platform flash End **/
 
+/** Platform QSPI Start **/
+/* QSPI0/QSPI1 live in the AP (M55) subsystem; the factory CP image drives
+ * QSPI0 for the external SPI-NAND, so it needs the same clock-source/divider
+ * controls the AP driver uses.  id is the raw QSPI unit id (0 or 1). */
+void sys_hal_qspi_clk_sel(uint32_t id, uint32_t param);
+void sys_hal_qspi_set_src_clk_div(uint32_t id, uint32_t value);
+/** Platform QSPI End **/
+
 /** Platform SDIO Start **/
 void sys_hal_set_sdio_clk_en(uint32_t value);
 void sys_hal_set_cpu0_sdio_int_en(uint32_t value);

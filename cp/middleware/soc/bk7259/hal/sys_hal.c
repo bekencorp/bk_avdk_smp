@@ -3192,6 +3192,33 @@ void sys_hal_psram_set_clkdiv_with_id(uint32_t id, uint32_t value)
 	}
 }
 
+/* QSPI clock source/divider live in the same AP SYS_AHBP block as PSRAM.
+ * The factory CP image uses these for QSPI0 (external SPI-NAND); QSPI1 is
+ * kept for completeness and for the AP's own PSRAM path. */
+void sys_hal_qspi_clk_sel(uint32_t id, uint32_t param)
+{
+	if (id == 0)
+	{
+		sys_ahbp_ll_set_reg8_cksel_qspi0(param);
+	}
+	else
+	{
+		sys_ahbp_ll_set_reg8_cksel_qspi1(param);
+	}
+}
+
+void sys_hal_qspi_set_src_clk_div(uint32_t id, uint32_t value)
+{
+	if (id == 0)
+	{
+		sys_ahbp_ll_set_reg8_ckdiv_qspi0(value);
+	}
+	else
+	{
+		sys_ahbp_ll_set_reg8_ckdiv_qspi1(value);
+	}
+}
+
 void sys_hal_psram_get_clk_config_with_id(uint32_t id, uint32_t *clk_sel, uint32_t *clk_div)
 {
 	if (id == PSRAM_ID_0)
