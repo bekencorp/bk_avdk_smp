@@ -169,6 +169,7 @@ if (NOT CMAKE_BUILD_EARLY_EXPANSION)
 	add_subdirectory(irda)
 	add_subdirectory(sys_sw_regs)
 	add_subdirectory(aspl)
+	add_subdirectory(ap_mbist)
 endif()
 
 if (CONFIG_USB)

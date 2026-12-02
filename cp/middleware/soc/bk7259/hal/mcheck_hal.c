@@ -139,8 +139,15 @@ void hal_mcheck(void)
  * Secure Only (PPHS reg4 bit1) and the literal below is the Secure alias: a
  * Non-Secure CP build must not touch it. */
 #if CONFIG_OTP_V1 && CONFIG_SPE
+#include <string.h>
 #include <driver/otp.h>
 #include "aon_pmu_ll.h"
+
+#if CONFIG_AP_MBIST_SELFTEST
+/* SELFTEST keeps the merged repair set in CP RAM instead of OTP so the AP
+ * restore path can be validated without burning the one-shot item. */
+extern const uint8_t *ap_mbist_selftest_blob(void);
+#endif
 
 
 /* AP MEM_CHECK register window: the AP subsystem's own block, address defined
@@ -235,10 +242,22 @@ static __attribute__((noinline)) bk_err_t ap_mem_check_plan_rebuild(void)
 {
 	uint8_t otp[AP_MEM_CHECK_OTP_BYTES];
 
+#if CONFIG_AP_MBIST_SELFTEST
+	{
+		const uint8_t *blob = ap_mbist_selftest_blob();
+
+		if (blob == NULL) {
+			BK_LOGE(NULL, "AP memory-check selftest blob missing\r\n");
+			return BK_FAIL;
+		}
+		memcpy(otp, blob, sizeof(otp));
+	}
+#else
 	if (bk_otp_apb_read(OTP_M55SUB_MEMCHECK, otp, sizeof(otp)) != BK_OK) {
 		BK_LOGE(NULL, "read the AP memory-check OTP failed\r\n");
 		return BK_FAIL;
 	}
+#endif
 
 	ap_mem_check_plan_build(otp);
 	return BK_OK;

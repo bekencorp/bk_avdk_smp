@@ -76,4 +76,8 @@ menu "SoC Low-level Drivers"
 	source "${ARMINO_PATH}/middleware/driver/aon_wdt/Kconfig"
 	source "${ARMINO_PATH}/middleware/driver/wwdt/Kconfig"
 	endmenu
+
+	menu "Debug & Test"
+	source "${ARMINO_PATH}/middleware/driver/ap_mbist/Kconfig"
+	endmenu
 endmenu

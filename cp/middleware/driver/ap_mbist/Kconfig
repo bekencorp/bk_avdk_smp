@@ -1,0 +1,31 @@
+config AP_MBIST_ENABLE
+	bool "Call the AP MBIST/MCHECK hook before the AP starts"
+	default y
+	depends on SOC_BK7259
+	depends on SPE = 1
+	help
+		Call ap_mbist_autostart() from driver_init(), before the shared
+		PSRAM controller is initialized, so the sweep and the OTP repair
+		write finish before any PSRAM access and before the CP application
+		starts. Running it first also keeps the sweep's AP-domain power
+		cycle from invalidating the PSRAM controller/pad state that the AP
+		needs for its first PSRAM access. The AP MBIST module is always
+		compiled and linked; this switch decides whether the AP start path
+		calls it and reserves the fixed 4 KB stub window in CP RAM. The sweep
+		is skipped once the 58 OTP_M55SUB_MEMCHECK lock fields are programmed.
+		The sweep runs from the CP Secure world and writes the MEM_CHECK/OTP
+		registers directly, so it is limited to SPE builds and stays off in
+		the TF-M secure project.
+
+config AP_MBIST_SELFTEST
+	bool "AP MBIST self-test: keep the repair set in RAM, never write OTP"
+	default n
+	depends on AP_MBIST_ENABLE
+	help
+		Re-run the sweep on every boot and keep the merged repair set in
+		RAM so the AP start path can be validated without programming OTP.
+
+config AP_MBIST_DEBUG
+	bool "AP MBIST bring-up probes and EMA/AON/voltage snapshots"
+	default n
+	depends on AP_MBIST_ENABLE

@@ -320,6 +320,16 @@ int driver_init(void) {
 	easyflash_init();
 #endif
 
+#if CONFIG_AP_MBIST_ENABLE
+	/* Run the one-shot AP MBIST/MCHECK sweep before the shared PSRAM is brought
+	 * up: the sweep powers and resets the AP subsystem behind the PSRAM driver's
+	 * back, and the PSRAM controller must be initialized afterwards so the AP's
+	 * first PSRAM access finds a valid controller/pad state. OTP, flash and IPC
+	 * are already up here. */
+	extern int ap_mbist_autostart(void);
+	(void)ap_mbist_autostart();
+#endif
+
 #if CONFIG_SARADC
 	bk_adc_driver_init();
 #endif
