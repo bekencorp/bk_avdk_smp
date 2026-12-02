@@ -7,10 +7,19 @@
 This project demonstrates BK7259 running as an Amazon Kinesis Video Streams
 WebRTC Master. After the board connects to a Wi-Fi router, it uses an AWS KVS
 WebRTC signaling channel and streams local camera audio/video to a web Viewer.
+Two media paths are supported:
+
+- LAN P2P mode: the device and the Viewer are on the same LAN, and media flows
+  directly (default).
+- WAN mode: when the device and the Viewer are on different networks
+  (different Wi-Fi/4G/different cities), ICE negotiates and relays media through
+  the AWS TURN server.
 
 The project provides:
 
 - AP-side KVS WebRTC Master CLI: `ap_cmd kvs_wb master [channel]`
+- TURN path debug command (only for verifying the relay path):
+  `ap_cmd kvs_wb relay on|off|status`
 - Default channel name: `kvs_doorbell_channel`
 - AWS credentials configurable two ways: compile-time default in
   `ap/ap_main.c`, or the runtime CLI `ap_cmd kvs_wb cred <ak> <sk> [region]`
@@ -167,6 +176,11 @@ kvs_doorbell_channel
 After startup, check serial logs for `kvs_db_cli`, `KVS Master`, `Signaling`
 and `ICE` to confirm signaling and WebRTC connection state.
 
+No extra configuration is required when the Viewer is on a different LAN; ICE
+automatically selects the AWS TURN relay. Only when you want to verify the TURN
+path separately, run `ap_cmd kvs_wb relay on` before starting the Master to
+force relay-only (debug), and `relay off` to restore the default.
+
 ### 5.5 Watch from the Web Viewer
 
 Open the AWS KVS WebRTC Test Page in a PC browser:
@@ -184,6 +198,10 @@ After a successful connection, the browser should display the audio/video stream
 from the board. If the channel does not exist, channel create/describe behavior
 depends on the permissions of the AWS key being used.
 
+When the Viewer and the device are on the same LAN, media goes over P2P
+directly; on different networks it is automatically relayed through the AWS
+TURN server. Neither case requires extra configuration.
+
 ## 6. Diagnostics
 
 - `AWS_ACCESS_KEY_ID must be set` or `AWS_SECRET_ACCESS_KEY must be set`: check
@@ -200,25 +218,102 @@ depends on the permissions of the AWS key being used.
 - No media from device: confirm `ap_cmd kvs_wb master` started successfully,
   then check `KVS Master`, `Signaling` and `ICE` logs.
 
-## 7. Quick Command Reference
+## 7. Quick Start
+
+This chapter provides two complete test flows by network environment; each
+section includes both device-side and web Viewer operations.
+
+### 7.1 LAN P2P Mode
+
+The device and the Viewer are on the same router/LAN, and media flows directly
+over P2P (default policy).
+
+#### 7.1.1 Device Side
 
 ```text
-# Connect to router
+# Connect to the router
 ap_cmd sta <ssid> <password>
 
-# Sync and print NTP/RTC time
+# Sync and print NTP/RTC time (AWS authentication requires a valid clock)
 ap_cmd uptime
 
-# Set AWS credentials at runtime (optional, overrides compile-time default; region optional)
+# Set AWS credentials at runtime (optional, overrides the compile-time
+# default; region optional)
 ap_cmd kvs_wb cred <access_key> <secret_key> [region]
 
-# Show / clear the configured credentials
-ap_cmd kvs_wb cred show
-ap_cmd kvs_wb cred clear
-
-# Start KVS WebRTC Master with default channel
+# Start KVS WebRTC Master (default channel kvs_doorbell_channel)
 ap_cmd kvs_wb master
+```
 
-# Start KVS WebRTC Master with a custom channel
-ap_cmd kvs_wb master <channel_name>
+After startup, watch the serial logs to confirm the signaling and WebRTC
+connection state.
+
+#### 7.1.2 Web Viewer
+
+```text
+# Connect the Viewer PC to the same router as the device (Master) so that
+# both are on the same LAN
+
+# Open the AWS KVS WebRTC Test Page (link in section 5.5) and configure:
+  1. Enter the same `Access Key ID`, `Secret Access Key`, `Region` and
+     `Channel Name` as the device
+  2. The device sends audio encoded with G711A (PCMA): expand `Advanced` on
+     the test page and check `Audio/PCMA` under `Audio Codecs Allowed`
+
+# Click `Start Viewer` to start watching
+```
+
+### 7.2 WAN Mode
+
+When the device and the Viewer are on different networks (for example, the
+device uses 4G or another Wi-Fi while the Viewer is in another city/network),
+P2P direct connection is unavailable, and ICE automatically negotiates and
+relays media through the AWS TURN server.
+
+#### 7.2.1 Device Side
+
+```text
+# Connect to a router with Internet access
+ap_cmd sta <ssid> <password>
+
+# Sync and print NTP/RTC time (AWS authentication requires a valid clock)
+ap_cmd uptime
+
+# Set AWS credentials at runtime (optional, overrides the compile-time
+# default; region optional)
+ap_cmd kvs_wb cred <access_key> <secret_key> [region]
+
+# Start KVS WebRTC Master (default channel kvs_doorbell_channel)
+ap_cmd kvs_wb master
+```
+
+Both the device and the Viewer must be able to reach the Internet and AWS
+services (signaling, STUN/TURN).
+
+To verify separately whether the TURN path works (debug only), force relay-only
+candidates before starting the Master:
+
+```text
+ap_cmd kvs_wb relay on      # force TURN relay candidates only (debug)
+ap_cmd kvs_wb master
+ap_cmd kvs_wb relay status  # show the current ICE transport policy
+ap_cmd kvs_wb relay off     # restore the default P2P-preferred policy
+```
+
+The `relay` command only changes the in-memory ICE transport policy and reverts
+to the default (P2P preferred) after a power cycle or reboot.
+
+#### 7.2.2 Web Viewer
+
+```text
+# The Viewer does not need to be on the same LAN as the device (it can use
+# different Wi-Fi/4G/another city)
+
+# Open the AWS KVS WebRTC Test Page (link in section 5.5) and configure:
+  1. Enter the same `Access Key ID`, `Secret Access Key`, `Region` and
+     `Channel Name` as the device
+  2. The device sends audio encoded with G711A (PCMA): expand `Advanced` on
+     the test page and check `Audio/PCMA` under `Audio Codecs Allowed`
+
+# Click `Start Viewer` to start watching
 ```

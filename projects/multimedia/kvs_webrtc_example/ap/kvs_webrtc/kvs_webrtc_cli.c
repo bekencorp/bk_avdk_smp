@@ -72,6 +72,36 @@ static void kvs_webrtc_cli_help(void)
 	BK_LOG_RAW("kvs_wb master [channel_name]\r\n");
 	BK_LOG_RAW("kvs_wb cred <access_key> <secret_key> [region]\r\n");
 	BK_LOG_RAW("kvs_wb cred show | clear\r\n");
+	BK_LOG_RAW("kvs_wb relay on | off | status\r\n");
+}
+
+/* Force ICE to use only relay (TURN) candidates, i.e. media always goes
+ * through the AWS TURN server instead of a direct/host pair. Must be set
+ * before "kvs_wb master", the policy is read when the peer connection is
+ * created. */
+static void kvs_webrtc_relay_cmd(int argc, char **argv)
+{
+	char *policy;
+
+	if (argc >= 3 && os_strcmp(argv[2], "on") == 0) {
+		setenv(ICE_TRANSPORT_POLICY_ENV_VAR, "relay", 1);
+		BK_LOG_RAW("ICE transport policy: relay (TURN only)\r\n");
+		return;
+	}
+
+	if (argc >= 3 && os_strcmp(argv[2], "off") == 0) {
+		setenv(ICE_TRANSPORT_POLICY_ENV_VAR, "", 1);
+		BK_LOG_RAW("ICE transport policy: all (P2P allowed)\r\n");
+		return;
+	}
+
+	if (argc >= 3 && os_strcmp(argv[2], "status") == 0) {
+		policy = getenv(ICE_TRANSPORT_POLICY_ENV_VAR);
+		BK_LOG_RAW("ICE transport policy: %s\r\n", (policy && policy[0]) ? policy : "all");
+		return;
+	}
+
+	BK_LOG_RAW("usage: kvs_wb relay on | off | status\r\n");
 }
 
 /* Runtime AWS credentials via CLI (RAM only, not persisted). Keeps secrets out
@@ -132,6 +162,11 @@ static void kvs_webrtc_cli_cmd(char *pcWriteBuffer, int xWriteBufferLen, int arg
 		return;
 	}
 
+	if (os_strcmp(argv[1], "relay") == 0) {
+		kvs_webrtc_relay_cmd(argc, argv);
+		return;
+	}
+
 	if (argc >= 3) {
 		channel = argv[2];
 	}
@@ -147,7 +182,7 @@ static void kvs_webrtc_cli_cmd(char *pcWriteBuffer, int xWriteBufferLen, int arg
 }
 
 static const struct cli_command s_cmds[] = {
-	{"kvs_wb", "kvs_wb master [channel] | cred <ak> <sk> [region] - AWS KVS for kvs_webrtc", kvs_webrtc_cli_cmd},
+	{"kvs_wb", "kvs_wb master [channel] | cred <ak> <sk> [region] | relay on|off|status - AWS KVS for kvs_webrtc", kvs_webrtc_cli_cmd},
 };
 
 int kvs_webrtc_cli_init(void)

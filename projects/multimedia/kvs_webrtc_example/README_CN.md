@@ -6,11 +6,16 @@
 
 本工程演示 BK7259 平台作为 Amazon Kinesis Video Streams
 WebRTC Master，通过 Wi-Fi 接入路由器后，将本地摄像头音视频通过
-AWS KVS WebRTC 信令通道提供给网页 Viewer 观看。
+AWS KVS WebRTC 信令通道提供给网页 Viewer 观看。媒体通路支持两种模式：
+
+- 局域网 P2P 模式：设备与 Viewer 在同一局域网内，媒体直连（默认）。
+- 广域网模式：设备与 Viewer 不在同一网络（不同 Wi-Fi/4G/不同城市）时，
+  ICE 自动协商并经 AWS TURN 服务器中继，媒体经公网转发。
 
 当前工程提供：
 
 - AP 侧 KVS WebRTC Master 启动命令：`ap_cmd kvs_wb master [channel]`
+- TURN 通路调试命令（仅用于验证中继路径）：`ap_cmd kvs_wb relay on|off|status`
 - 默认信道名：`kvs_doorbell_channel`
 - AWS key 支持两种配置方式：`ap/ap_main.c` 中的编译期默认，或运行时
   CLI 命令 `ap_cmd kvs_wb cred <ak> <sk> [region]`
@@ -161,6 +166,10 @@ kvs_doorbell_channel
 启动后关注串口日志中的 `kvs_db_cli`、`KVS Master`、`Signaling`、`ICE`
 等关键字，确认信令连接和 WebRTC 连接状态。
 
+设备与 Viewer 不在同一局域网时无需额外配置，ICE 会自动选择 AWS TURN
+中继；仅在需要单独验证 TURN 通路是否可用时，才在启动 Master 前执行
+`ap_cmd kvs_wb relay on` 强制只走中继（调试用），`relay off` 恢复默认。
+
 ### 5.5 使用网页 Viewer 观看
 
 在 PC 浏览器打开 AWS 官方 KVS WebRTC Test Page：
@@ -177,6 +186,9 @@ kvs_doorbell_channel
 连接成功后，网页端应能看到来自开发板的音视频流。若信道不存在，网页或设备端
 会尝试通过 AWS API 创建/描述信道，具体行为取决于当前 AWS key 权限。
 
+Viewer 与设备在同一局域网时默认走 P2P 直连，不在同一网络时自动经 AWS TURN
+服务器中继，两种方式都不需要额外配置。
+
 ## 6. 常见问题与诊断
 
 - `AWS_ACCESS_KEY_ID must be set` 或 `AWS_SECRET_ACCESS_KEY must be set`：
@@ -190,25 +202,85 @@ kvs_doorbell_channel
 - 设备端没有推流：先确认 `ap_cmd kvs_wb master` 已启动成功，再查看
   `KVS Master`、`Signaling`、`ICE` 日志。
 
-## 7. 快速命令参考
+## 7. 快速开始
+
+本章按网络环境给出两种完整测试流程，每节都包含设备端和网页端（Viewer）的操作。
+
+### 7.1 局域网 P2P 模式
+
+设备与 Viewer 连接同一个路由器/局域网，媒体走 P2P 直连（默认策略）。
+
+#### 7.1.1 设备端
 
 ```text
 # 连接路由器
 ap_cmd sta <ssid> <password>
 
-# 获取并打印 NTP/RTC 时间
+# 获取并打印 NTP/RTC 时间（AWS 鉴权要求时间正确）
 ap_cmd uptime
 
 # 运行时设置 AWS 凭据（可选，覆盖编译期默认；region 可选）
 ap_cmd kvs_wb cred <access_key> <secret_key> [region]
 
-# 查看 / 清除已设置的凭据
-ap_cmd kvs_wb cred show
-ap_cmd kvs_wb cred clear
-
-# 使用默认信道启动 KVS WebRTC Master
+# 启动 KVS WebRTC Master（默认信道名 kvs_doorbell_channel）
 ap_cmd kvs_wb master
+```
 
-# 使用指定信道启动 KVS WebRTC Master
-ap_cmd kvs_wb master <channel_name>
+启动后关注串口日志，确认信令连接和 WebRTC 连接状态。
+
+#### 7.1.2 网页端（Viewer）
+
+```text
+# Viewer 端 PC 与设备连接同一个路由器，保证两者在同一个局域网
+# 打开 AWS 官方 KVS WebRTC Test Page（见 5.5 节链接）进行如下配置:
+  1. 填入与设备端一致的 `Access Key ID`、`Secret Access Key`、`Region` 和 `Channel Name`
+  2. 设备端发送的音频编码方式为 G711A（PCMA）：在测试页面中展开 `Advanced` 选项，在 `Audio Codecs Allowed` 中勾选 `Audio/PCMA`
+
+# 点击 `Start Viewer` 开始观看
+```
+
+### 7.2 广域网模式
+
+设备与 Viewer 不在同一网络（例如设备连 4G 或另一个 Wi-Fi，Viewer 在其他
+城市/网络）时，P2P 直连不可用，ICE 会自动协商并经 AWS TURN 服务器中继。
+
+#### 7.2.1 设备端
+
+```text
+# 连接可访问公网的路由器
+ap_cmd sta <ssid> <password>
+
+# 获取并打印 NTP/RTC 时间（AWS 鉴权要求时间正确）
+ap_cmd uptime
+
+# 运行时设置 AWS 凭据（可选，覆盖编译期默认；region 可选）
+ap_cmd kvs_wb cred <access_key> <secret_key> [region]
+
+# 启动 KVS WebRTC Master（默认信道名 kvs_doorbell_channel）
+ap_cmd kvs_wb master
+```
+
+设备与 Viewer 都需能访问公网及 AWS 服务（信令、STUN/TURN）。
+
+如需单独验证 TURN 通路是否打通（仅调试用），可在启动 Master 前强制只使用
+中继候选：
+
+```text
+ap_cmd kvs_wb relay on      # 强制只使用 TURN relay 候选（调试）
+ap_cmd kvs_wb master
+ap_cmd kvs_wb relay status  # 查看当前 ICE 传输策略
+ap_cmd kvs_wb relay off     # 恢复默认 P2P 优先策略
+```
+
+`relay` 命令只修改内存中的 ICE 传输策略，掉电或重启后恢复默认（P2P 优先）。
+
+#### 7.2.2 网页端（Viewer）
+
+```text
+# Viewer 端不必与设备在同一局域网（可在不同 Wi-Fi/4G/其他城市）
+# 打开 AWS 官方 KVS WebRTC Test Page（见 5.5 节链接）进行如下配置:
+  1. 填入与设备端一致的 `Access Key ID`、`Secret Access Key`、`Region` 和 `Channel Name`
+  2. 设备端发送的音频编码方式为 G711A（PCMA）：在测试页面中展开 `Advanced` 选项，在 `Audio Codecs Allowed` 中勾选 `Audio/PCMA`
+
+# 点击 `Start Viewer` 开始观看
 ```
