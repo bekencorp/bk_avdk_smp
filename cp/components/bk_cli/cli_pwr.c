@@ -6,6 +6,8 @@
 #include "bk_wifi.h"
 #include "modules/pm.h"
 #include "sys_driver.h"
+#include "sys_hal.h"
+#include "sys_pm_hal.h"
 #include "bk_pm_internal_api.h"
 #include <driver/mailbox_channel.h>
 #include <driver/gpio.h>
@@ -582,6 +584,7 @@ static void cli_pm_cmd(char *pcWriteBuffer, int xWriteBufferLen, int argc, char 
 	pm_printf_current_temperature();
 
 }
+
 static void cli_pm_debug(char *pcWriteBuffer, int xWriteBufferLen, int argc, char **argv)
 {
 	UINT32 pm_debug  = 0;
@@ -606,6 +609,29 @@ static void cli_pm_debug(char *pcWriteBuffer, int xWriteBufferLen, int argc, cha
 		pm_debug_pwr_clk_state();
 		pm_debug_lv_state();
 		bk_pm_cpu_freq_dump();
+
+#if CONFIG_POR_DEBUG
+		{
+			uint32_t por_r9 = 0, por_r11 = 0, por_r14 = 0, por_cfg = 0;
+
+			if (sys_config_por_snapshot_get(&por_r9, &por_r11, &por_r14, &por_cfg) == 0) {
+				BK_LOGI(NULL, "POR boot snapshot: REG9=0x%08x (vporsel=%u), REG11=0x%08x (vbatdetsel=%u), REG14=0x%08x, app_cfg=%u(%s)\r\n",
+					por_r9, (por_r9 >> 15) & 0x1U,
+					por_r11, (por_r11 >> 13) & 0x3U,
+					por_r14,
+					por_cfg, por_cfg ? "already latched" : "configured by app");
+			} else {
+				BK_LOGI(NULL, "POR boot snapshot: invalid (no snapshot saved this power cycle)\r\n");
+			}
+
+			/* Live read of the analog registers for comparison with the
+			 * boot snapshot (shows any reconfiguration since boot). */
+			BK_LOGI(NULL, "POR live analog: REG9=0x%08x (vporsel=%u), REG11=0x%08x (vbatdetsel=%u), REG14=0x%08x\r\n",
+				sys_hal_analog_get(ANALOG_REG9), (sys_hal_analog_get(ANALOG_REG9) >> 15) & 0x1U,
+				sys_hal_analog_get(ANALOG_REG11), (sys_hal_analog_get(ANALOG_REG11) >> 13) & 0x3U,
+				sys_hal_analog_get(ANALOG_REG14));
+		}
+#endif /* CONFIG_POR_DEBUG */
 
 		if(aon_flush == 1)
 		{
