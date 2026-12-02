@@ -136,6 +136,17 @@ bt_err_t bk_bt_a2dp_source_connect(uint8_t *addr);
 bt_err_t bk_bt_a2dp_source_disconnect(uint8_t *addr);
 
 /**
+ * @brief           Set A2DP source configuration. This API must be called after bk_bt_a2dp_source_init().
+ *
+ * @param[in]       config: A2DP source configuration parameters
+ *
+ * @return
+ *                  - BK_ERR_BT_SUCCESS: success
+ *                  - others: fail
+ */
+bt_err_t bk_bt_a2dp_source_set_config(bk_a2dp_source_config_t *config);
+
+/**
  *
  * @brief           Media control commands. This API can be used for both A2DP sink
  *                  and must be called after bk_bt_a2dp_source_init()
@@ -286,4 +297,3 @@ bt_err_t bk_a2dp_sink_offload_set_volume(uint8_t vol);
 #ifdef __cplusplus
 }
 #endif
-

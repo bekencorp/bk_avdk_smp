@@ -192,6 +192,16 @@ typedef enum {
     BK_A2DP_SET_FAIL                        /*!< A2DP profile set delay report value failed */
 } bk_a2dp_set_delay_value_state_t;
 
+
+/**
+ * @brief A2DP source configuration parameters
+ */
+typedef struct
+{
+    uint16_t send_interval_ms; /** send interval ms, default 30ms */
+} bk_a2dp_source_config_t;
+
+
 /**
  * @brief A2DP state callback parameters
  */
@@ -354,4 +364,3 @@ typedef int32_t (* bk_a2dp_source_pcm_encode_cb_t)(uint8_t type, uint8_t *in_add
 #ifdef __cplusplus
 }
 #endif
-
