@@ -126,8 +126,8 @@ int psa_ap_secure_sys_open(void);
 bk_err_t sys_hal_init()
 {
 	s_sys_hal.hw = (sys_hw_t *)SOC_SYS_REG_BASE;
-	//bk_int_isr_register(INT_SRC_PLL_UNLOCK, sys_hal_adjust_dpll, NULL);
-    // sys_hal_int_group2_enable(CPU0_CORE_ID, DPLL_UNLOCK_INTERRUPT_CTRL_BIT);
+	bk_int_isr_register(INT_SRC_PLL_UNLOCK, sys_hal_adjust_dpll, NULL);
+	sys_hal_int_group2_enable(CPU0_CORE_ID, DPLL_UNLOCK_INTERRUPT_CTRL_BIT);
 	// bk_int_isr_register(INT_SRC_DCO_UNLOCK, sys_hal_adjust_dco, NULL);
 	// sys_hal_int_group2_enable(CPU0_CORE_ID, DCO_UNLOCK_INTERRUPT_CTRL_BIT);
 	return BK_OK;
