@@ -160,6 +160,18 @@ static uart_driver_t s_uart[SOC_UART_ID_NUM_PER_UNIT] = {
 #endif
 };
 
+/* Max time to wait for one tx fifo slot. This is a dead-port safety net, not a
+ * flow-control timeout: a peer may hold CTS far longer than one fifo drain, and
+ * 20ms turned such a pause into BK_ERR_TIMEOUT plus dropped bytes. Callers bail
+ * out on the first failure, so this bounds one write call, not one byte. */
+#ifndef UART_TX_FIFO_READY_TIMEOUT_MS
+#define UART_TX_FIFO_READY_TIMEOUT_MS  (2000U)
+#endif
+/* Max time to drain the tx fifo when the port is torn down. */
+#define UART_TX_DRAIN_TIMEOUT_MS       (100U)
+/* Max time to wait for an in-flight rx isr to leave before freeing resources. */
+#define UART_ISR_QUIESCE_TIMEOUT_MS    (20U)
+
 #if CONFIG_PM_AP_FAST_BOOT_ENABLE
 #define UART_FAST_PM_FIRST_ID        UART_ID_1
 #define UART_FAST_PM_LAST_ID         UART_ID_5
@@ -251,8 +263,18 @@ static inline bk_err_t uart_fast_tx_enter(uart_id_t id)
 static bool s_uart_driver_is_init = false;
 static uart_callback_t s_uart_rx_isr[SOC_UART_ID_NUM_PER_UNIT] = {NULL};
 static uart_callback_t s_uart_tx_isr[SOC_UART_ID_NUM_PER_UNIT] = {NULL};
+/* The rx fifo is allocated once and stays allocated for the whole life of the
+ * driver: deinit only resets it, so a running rx isr can never touch freed
+ * memory and repeated init/deinit cannot leak it. */
 static kfifo_ptr_t s_uart_rx_kfifo[SOC_UART_ID_NUM_PER_UNIT] = {NULL};
 static uart_sema_t s_uart_sema[SOC_UART_ID_NUM_PER_UNIT] = {0};
+/* Set while uart_isr_common() runs. A port being torn down waits for this to
+ * drop to zero before its rx state is reset. */
+static volatile uint32_t s_uart_isr_active[SOC_UART_ID_NUM_PER_UNIT];
+/* Serializes init/deinit of the same port. Created once by
+ * bk_uart_driver_init(); never destroyed, because a boot-time caller may still
+ * hold one while the driver is torn down. */
+static beken_mutex_t s_uart_port_lock[SOC_UART_ID_NUM_PER_UNIT];
 
 #define UART_RETURN_ON_NOT_INIT() do {\
 		if (!s_uart_driver_is_init) {\
@@ -631,6 +653,7 @@ static void uart_deinit_rx_gpio(uart_id_t id)
 	uart_unmap_func(uart_rxd_dev(id));
 }
 
+/* Allocate the rx fifo on first use and only drain it afterwards. */
 static bk_err_t uart_id_init_kfifo(uart_id_t id)
 {
 	uint32_t fifo_size = CONFIG_KFIFO_SIZE;
@@ -645,43 +668,110 @@ static bk_err_t uart_id_init_kfifo(uart_id_t id)
 			UART_LOGE("uart(%d) rx kfifo alloc failed\n", id);
 			return BK_ERR_NULL_PARAM;
 		}
-#if CONFIG_UART_SW_FLOW_CTRL
-		s_uart[id].sw_fifo_size = fifo_size;
-#endif
 	}
+#if CONFIG_UART_SW_FLOW_CTRL
+	s_uart[id].sw_fifo_size = fifo_size;
+#endif
+	s_uart_rx_kfifo[id]->in = 0;
+	s_uart_rx_kfifo[id]->out = 0;
 	return BK_OK;
 }
 
+/* The fifo is kept for the life of the driver, so deinit only drops its data. */
 static void uart_id_deinit_kfifo(uart_id_t id)
 {
 	if (s_uart_rx_kfifo[id]) {
-		kfifo_free(s_uart_rx_kfifo[id]);
+		s_uart_rx_kfifo[id]->in = 0;
+		s_uart_rx_kfifo[id]->out = 0;
 	}
-	s_uart_rx_kfifo[id] = NULL;
+}
+
+/* Wait until the tx fifo is empty, bounded by timeout_ms. */
+static bool uart_tx_drain(uart_id_t id, uint32_t timeout_ms)
+{
+	uint32_t start_ms = rtos_get_time();
+
+	while (!uart_hal_is_tx_fifo_empty(&s_uart[id].hal, id)) {
+		if ((rtos_get_time() - start_ms) >= timeout_ms) {
+			return false;
+		}
+		rtos_delay_milliseconds(1);
+	}
+	/* The shift register may still hold one byte after the fifo is empty. */
+	rtos_delay_milliseconds(1);
+	return true;
+}
+
+/* Wait until no isr is using this port, bounded by timeout_ms. */
+static bool uart_wait_isr_idle(uart_id_t id, uint32_t timeout_ms)
+{
+	uint32_t start_ms = rtos_get_time();
+
+	while (__atomic_load_n(&s_uart_isr_active[id], __ATOMIC_ACQUIRE) != 0U) {
+		if ((rtos_get_time() - start_ms) >= timeout_ms) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* A port mutex can only be taken from a task once the scheduler runs:
+ * rtos_lock_mutex() asserts on interrupt context and on a local irq disable.
+ * bk_printf_init() calls bk_uart_init() before the scheduler starts, so that
+ * early path stays unlocked; the hardware clock is still re-asserted there. */
+static inline void uart_port_lock(uart_id_t id)
+{
+	if (rtos_is_scheduler_started()) {
+		rtos_lock_mutex(&s_uart_port_lock[id]);
+	}
+}
+
+static inline void uart_port_unlock(uart_id_t id)
+{
+	if (rtos_is_scheduler_started()) {
+		rtos_unlock_mutex(&s_uart_port_lock[id]);
+	}
 }
 
 /* 1. power up uart
  * 2. set clock
  * 3. set gpio as uart
+ *
+ * The init bit and the module clock are changed under one critical section so
+ * that a concurrent bk_uart_deinit() can never leave the port "initialized"
+ * while the clock is gated. Nothing that may take another lock (HSPL, AMP
+ * semaphore, heap) is allowed inside that section: the whole init/deinit
+ * sequence is already serialized per port by s_uart_port_lock[].
  */
 static bk_err_t uart_id_init_common(uart_id_t id)
 {
 	bk_err_t ret = 0;
+	uint32_t int_level;
 
-	uart_clock_enable(id);
-	sys_drv_uart_select_clock(id, UART_SCLK_XTAL_26M);
-
-	uart_init_gpio(id);
+	/* Allocations take the heap lock and must run with interrupts enabled. */
 	ret = uart_id_init_kfifo(id);
-	uart_statis_id_init(id);
-
-	s_uart_sema[id].rx_blocked = false;
+	if (ret != BK_OK) {
+		return ret;
+	}
+	/* Created once and never destroyed: the rx isr may reference it at any
+	 * time, so it must outlive every deinit. */
 	if (s_uart_sema[id].rx_int_sema == NULL) {
 		ret = rtos_init_semaphore(&(s_uart_sema[id].rx_int_sema), 1);
 		BK_ASSERT(kNoErr == ret); /* ASSERT VERIFIED */
 	}
-	s_uart[id].id_init_bits |= BIT(id);
+
+	uart_init_gpio(id);
+	uart_statis_id_init(id);
+	s_uart_sema[id].rx_blocked = false;
 	s_uart[id].id_sw_fifo_enable_bits |= BIT(id);
+
+	int_level = uart_enter_critical();
+	uart_clock_enable(id);
+	s_uart[id].id_init_bits |= BIT(id);
+	uart_exit_critical(int_level);
+
+	/* Takes the HSPL lock and may re-enable interrupts while it waits. */
+	sys_drv_uart_select_clock(id, UART_SCLK_XTAL_26M);
 
 #if CONFIG_UART_RX_DMA
 	//default not enable rx dma
@@ -698,9 +788,23 @@ static bk_err_t uart_id_init_common(uart_id_t id)
 	return ret;
 }
 
+/* Stop the port and gate its clock. Only the init bit and the clock state are
+ * changed under the critical section; everything else runs outside of it. */
 static void uart_id_deinit_common(uart_id_t id)
 {
+	uint32_t int_level;
+
+	/* Let the bytes already queued leave the wire before the port is stopped. */
+	if (!uart_tx_drain(id, UART_TX_DRAIN_TIMEOUT_MS)) {
+		UART_LOGW("uart(%d) tx drain timeout, pending bytes dropped\n", id);
+	}
+
+	int_level = uart_enter_critical();
 	s_uart[id].id_init_bits &= ~BIT(id);
+	uart_clock_disable(id);
+	uart_exit_critical(int_level);
+
+	s_uart[id].id_sw_fifo_enable_bits &= ~BIT(id);
 #if CONFIG_UART_RX_DMA
 	s_uart[id].rx_dma_enable = 0;
 	s_uart[id].rx_dma_rewind_when_fifo_empty = 0;
@@ -712,14 +816,16 @@ static void uart_id_deinit_common(uart_id_t id)
 	uart_hal_stop_common(&s_uart[id].hal, id);
 	uart_hal_reset_config_to_default(&s_uart[id].hal, id);
 	uart_interrupt_disable(id);
-	uart_clock_disable(id);
 
-	uart_id_deinit_kfifo(id);
-	if(s_uart_sema[id].rx_int_sema)
-	{
-		rtos_deinit_semaphore(&(s_uart_sema[id].rx_int_sema));
-		s_uart_sema[id].rx_int_sema = NULL;
+	/* The rx isr only runs on one core, but deinit may run on the other one.
+	 * Wait for a running isr to leave before its state is reset. */
+	if (!uart_wait_isr_idle(id, UART_ISR_QUIESCE_TIMEOUT_MS)) {
+		UART_LOGW("uart(%d) isr still active, drop pending rx data\n", id);
 	}
+
+	/* The fifo and the semaphore stay allocated for the life of the driver. */
+	uart_id_deinit_kfifo(id);
+	s_uart_sema[id].rx_blocked = false;
 }
 
 static inline bool uart_id_is_sw_fifo_enabled(uart_id_t id)
@@ -991,11 +1097,16 @@ void print_hex_dump(const char *prefix, const void *buf, int len)
 
 static bk_err_t uart_write_byte_raw(uart_id_t id, uint8_t data)
 {
-	/* wait for fifo write ready
-	 * optimize it when write very fast
-	 * wait for fifo write ready will waste CPU performance
-	 */
-	BK_WHILE (!uart_hal_is_fifo_write_ready(&s_uart[id].hal, id));
+	uint32_t start_ms = rtos_get_time();
+
+	/* Wait for fifo write ready, but keep it bounded: an unbounded wait here
+	 * hangs the calling task forever when the controller is not clocked and
+	 * used to trip the ap task watchdog. */
+	while (!uart_hal_is_fifo_write_ready(&s_uart[id].hal, id)) {
+		if ((rtos_get_time() - start_ms) >= UART_TX_FIFO_READY_TIMEOUT_MS) {
+			return BK_ERR_TIMEOUT;
+		}
+	}
 	uart_hal_write_byte(&s_uart[id].hal, id, data);
 	return BK_OK;
 }
@@ -1144,18 +1255,24 @@ bk_err_t uart_write_ready(uart_id_t id)
 bk_err_t uart_write_string(uart_id_t id, const char *string)
 {
 	const char *p = string;
+	bk_err_t ret = BK_OK;
 
 	UART_FAST_TX_RETURN_ON_SUSPEND(id);
 	while (*string) {
 		if (*string == '\n') {
-			if (p == string || *(string - 1) != '\r')
-				uart_write_byte_raw(id, '\r'); /* append '\r' */
+			if (p == string || *(string - 1) != '\r') {
+				ret = uart_write_byte_raw(id, '\r'); /* append '\r' */
+				if (ret != BK_OK)
+					break;
+			}
 		}
-		uart_write_byte_raw(id, *string++);
+		ret = uart_write_byte_raw(id, *string++);
+		if (ret != BK_OK)
+			break;
 	}
 
 	UART_FAST_TX_EXIT(id);
-	return BK_OK;
+	return ret;
 }
 
 bk_err_t uart_read_ready(uart_id_t id)
@@ -1560,6 +1677,15 @@ bk_err_t bk_uart_driver_init(void)
 
 	os_memset(&s_uart_rx_isr, 0, sizeof(s_uart_rx_isr));
 	os_memset(&s_uart_tx_isr, 0, sizeof(s_uart_tx_isr));
+	/* Mutex creation does not need the scheduler, so the port locks exist
+	 * before the first (possibly pre-scheduler) bk_uart_init() call. Created
+	 * once: the handles are never destroyed, so a driver deinit/re-init must
+	 * not overwrite them and leak the old ones. */
+	if (!s_uart_port_lock[UART_ID_0]) {
+		for (uart_id_t id = UART_ID_0; id < SOC_UART_ID_NUM_PER_UNIT; id++) {
+			BK_ASSERT(kNoErr == rtos_init_mutex(&s_uart_port_lock[id])); /* ASSERT VERIFIED */
+		}
+	}
 	uart_statis_init();
 	s_uart_driver_is_init = true;
 
@@ -2149,9 +2275,18 @@ bk_err_t bk_uart_init(uart_id_t id, const uart_config_t *config)
 	}
 	UART_CHECK_SECURE(id);
 
+	/* Serialize init against a concurrent init/deinit of the same port. */
+	uart_port_lock(id);
+
 	/* If UART is already initialized, return OK directly */
 	if (s_uart[id].id_init_bits & BIT(id)) {
 
+		/* The bit can outlive the module clock: init and deinit update both
+		 * inside the same critical section, but a pm clock drop can still
+		 * gate the module behind our back. Re-assert the clock so that
+		 * "initialized" always means "usable". */
+		uart_clock_enable(id);
+		uart_port_unlock(id);
 		return BK_OK;
 	}
 
@@ -2159,6 +2294,7 @@ bk_err_t bk_uart_init(uart_id_t id, const uart_config_t *config)
 	if (uart_fast_managed_id(id) && !s_uart_fast_pm.registered) {
 		bk_err_t ret = bk_pm_ap_fast_ops_register(&s_uart_fast_ops);
 		if (ret != BK_OK) {
+			uart_port_unlock(id);
 			return ret;
 		}
 		s_uart_fast_pm.registered = true;
@@ -2264,6 +2400,7 @@ bk_err_t bk_uart_init(uart_id_t id, const uart_config_t *config)
 	}
 #endif
 
+	uart_port_unlock(id);
 	return BK_OK;
 }
 
@@ -2272,9 +2409,12 @@ bk_err_t bk_uart_deinit(uart_id_t id)
 	UART_RETURN_ON_NOT_INIT();
 	UART_RETURN_ON_INVALID_ID(id);
 
+	/* Serialize deinit against a concurrent init/deinit of the same port. */
+	uart_port_lock(id);
+
 	/* If UART is already deinitialized, return OK directly */
 	if (!(s_uart[id].id_init_bits & BIT(id))) {
-
+		uart_port_unlock(id);
 		return BK_OK;
 	}
 	
@@ -2308,6 +2448,7 @@ bk_err_t bk_uart_deinit(uart_id_t id)
 	}
 #endif
 
+	uart_port_unlock(id);
 	return BK_OK;
 }
 
@@ -2528,7 +2669,11 @@ bk_err_t bk_uart_write_bytes(uart_id_t id, const void *data, uint32_t size)
 
 		for (uint32_t i = 0; i < to_send; i++)
 		{
-			uart_write_byte_raw(id, data_ptr[bytes_sent + i]);
+			bk_err_t ret = uart_write_byte_raw(id, data_ptr[bytes_sent + i]);
+			if (ret != BK_OK) {
+				UART_FAST_TX_EXIT(id);
+				return ret;
+			}
 		}
 	
 		bytes_sent += to_send;
@@ -2544,7 +2689,11 @@ bk_err_t bk_uart_write_bytes(uart_id_t id, const void *data, uint32_t size)
 #endif
 	{
 		for (int i = 0; i < size; i++) {
-			uart_write_byte_raw(id, ((uint8 *)data)[i]);
+			bk_err_t ret = uart_write_byte_raw(id, ((uint8 *)data)[i]);
+			if (ret != BK_OK) {
+				UART_FAST_TX_EXIT(id);
+				return ret;
+			}
 		}
 	}
 #endif
@@ -2901,6 +3050,8 @@ static void uart_isr_common(uart_id_t id)
 	uint32_t status = 0;
 	UART_STATIS_DEC();
 
+	__atomic_add_fetch(&s_uart_isr_active[id], 1U, __ATOMIC_ACQ_REL);
+
 	int_status = uart_hal_get_interrupt_status(&s_uart[id].hal, id);
 	int_enable_status = uart_hal_get_int_enable_status(&s_uart[id].hal, id);
 	status = int_status & int_enable_status;
@@ -3027,6 +3178,8 @@ static void uart_isr_common(uart_id_t id)
 			uart_hal_clear_id_tx_interrupt_status(&s_uart[id].hal, id);
 		}
 	}
+
+	__atomic_sub_fetch(&s_uart_isr_active[id], 1U, __ATOMIC_ACQ_REL);
 }
 
 /* GCC 14+ requires compilation with general-regs-only for interrupt handlers
