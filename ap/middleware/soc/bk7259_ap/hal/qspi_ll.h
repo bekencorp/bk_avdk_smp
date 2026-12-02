@@ -17,7 +17,7 @@
 #include "qspi_hw.h"
 #include <driver/hal/hal_qspi_types.h>
 #include <soc/soc.h>
-#include "sys_hal.h"
+#include <sys_hal.h>
 
 #ifdef __cplusplus
 extern "C" {

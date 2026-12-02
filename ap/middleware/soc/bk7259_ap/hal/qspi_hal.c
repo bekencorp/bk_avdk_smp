@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "sys_hal.h"
+#include <sys_hal.h>
 #include "qspi_hal.h"
 #include "qspi_ll.h"
 #include <driver/hal/hal_spi_types.h>

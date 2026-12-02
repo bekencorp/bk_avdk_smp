@@ -14,7 +14,7 @@
 
 #pragma once
 
-#include "hal_config.h"
+#include <hal_config.h>
 #include "qspi_hw.h"
 #include "qspi_ll.h"
 #include <driver/hal/hal_qspi_types.h>
