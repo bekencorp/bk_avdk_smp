@@ -17,7 +17,14 @@
 #define LOGD(...) BK_LOGD(TAG, ##__VA_ARGS__)
 
 #define BASEADDR_CSI            SOC_CSI_HOST_REG_BASE
+#define BASEADDR_CSI_PHY        SOC_CSI_PHY_REG_BASE
 #define BASEADDR_CSI_EXT        SOC_CSI_EXT_REG_BASE
+
+#define CSI_PHY_CTL01_OFFSET                0x0c
+#define CSI_PHY_CTL23_OFFSET                0x10
+#define CSI_PHY_CTL1_DATA_LANE1_HSRX_VOFFCAL_EN (1U << 14)
+#define CSI_PHY_CTL2_DATA_LANE0_HSRX_VOFFCAL_EN (1U << 5)
+#define CSI_PHY_CTL3_CLK_HSRX_VOFFCAL_EN   (1U << (16 + 5))
 
 #define MIPI_CSI_DEFAULT_LANES  2
 
@@ -55,6 +62,17 @@ bk_err_t bk_mipi_csi_controller_init_vc(uint16_t width, uint16_t height, uint8_t
 
     // CSI PHY
     LOGI("%s %d %d format[0x%x] vc[%u] lanes[%u]\r\n", __func__, width, height, data_type, vc_id, lanes);
+
+    /* Enable HS-RX DC-offset auto-calibration on data lane 1. */
+    uint32_t phy_ctl = REG_READ(BASEADDR_CSI_PHY + CSI_PHY_CTL01_OFFSET);
+    REG_WRITE(BASEADDR_CSI_PHY + CSI_PHY_CTL01_OFFSET,
+              phy_ctl | CSI_PHY_CTL1_DATA_LANE1_HSRX_VOFFCAL_EN);
+
+    /* Enable HS-RX DC-offset auto-calibration on clock lane and data lane 0. */
+    phy_ctl = REG_READ(BASEADDR_CSI_PHY + CSI_PHY_CTL23_OFFSET);
+    REG_WRITE(BASEADDR_CSI_PHY + CSI_PHY_CTL23_OFFSET,
+              phy_ctl | CSI_PHY_CTL3_CLK_HSRX_VOFFCAL_EN |
+              CSI_PHY_CTL2_DATA_LANE0_HSRX_VOFFCAL_EN);
 
     *((volatile unsigned int *)(BASEADDR_CSI + 0x00000040)) = 0xffffffff;
     *((volatile unsigned int *)(BASEADDR_CSI + 0x00000044)) = 0xffffffff;
