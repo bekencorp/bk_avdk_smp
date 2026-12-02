@@ -7,3 +7,6 @@ CONFIG_BT=y
 CONFIG_BTDM_CONTROLLER_ONLY=y
 
 CONFIG_LP_VOL=0x6
+
+# The CP image of this demo has no room for the AP MBIST/MCHECK driver.
+# CONFIG_AP_MBIST_ENABLE is not set

@@ -15,3 +15,5 @@ CONFIG_IPERF_TEST=n
 CONFIG_WIFI_VNET_CONTROLLER=n
 # motion_detect is size-critical and does not need the flash test CLI.
 # CONFIG_FLASH_TEST is not set
+# motion_detect is size-critical and has no room for the AP MBIST/MCHECK driver.
+# CONFIG_AP_MBIST_ENABLE is not set
