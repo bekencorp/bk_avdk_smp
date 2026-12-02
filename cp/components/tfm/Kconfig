@@ -180,15 +180,19 @@ config TFM_AP_SHIM_L2_CACHE_DISABLE
 
 config TFM_OTP_NSC
     bool "Enable NSC OTP access gateway (read/write secure OTP1/OTP2)"
-    default n
+    depends on TFM
+    default y
     help
         Beken ARMv8-M CMSE non-secure-callable (NSC) OTP access. When set, the
-        secure world builds the secure OTP driver (otp_s.c) and the gateways
-        (otp_nsc.c) and exports bk_otp_read_nsc / bk_otp_update_nsc /
-        bk_otp_read_permission_nsc / bk_otp_write_permission_nsc /
-        bk_otp_write_mask_nsc into libtfm_s_veneers.a, so the non-secure
-        cpu0_app can read/write OTP banks owned by the secure world. Forwarded
-        to the TF-M build as CONFIG_OTP_NSC.
+        secure world builds the gateways (otp_nsc.c) on top of the always-built
+        secure OTP driver (otp_s.c) and exports bk_otp_read_nsc /
+        bk_otp_update_nsc / bk_otp_read_permission_nsc /
+        bk_otp_write_permission_nsc / bk_otp_write_mask_nsc into
+        libtfm_s_veneers.a, so the non-secure cpu0_app can read/write OTP banks
+        owned by the secure world. Enabled by default for TF-M builds so the
+        Non-Secure AP MBIST repair path is available; the production policy
+        still restricts the gateway to OTP_M55SUB_MEMCHECK. Forwarded to the
+        TF-M build as CONFIG_OTP_NSC.
 
 config TFM_BOOTLOADER_VERSION_NSC
     bool "Enable NSC bootloader-version gateway (bk_bootloader_version_nsc)"

@@ -34,6 +34,19 @@ void tfm_hal_ap_dma_init(void);
 #define AON_PMU_NS_BASE   SOC_GET_NS_ADDR(SOC_AON_PMU_REG_BASE)
 #define SYS_AHBP_NS_BASE  SOC_GET_NS_ADDR(SOC_SYS_AHBP_REG_BASE)
 
+/* Set once the AP PPHS has been applied. From then on the AP SYS/AHBP window is
+ * Non-Secure and the secure world must reach it through the NS alias; the PPHS
+ * state survives an AP power cycle, so a repeated open (for example after the
+ * AP MBIST sweep already opened the domain) must not use the Secure alias. */
+static bool s_ap_sys_is_ns;
+
+#if CONFIG_AP_MBIST_NSC
+/* Implemented in ap_mbist_nsc.c: close the MBIST NSC gateways once the AP SYS
+ * window is Non-Secure, so a late sweep call fails cleanly instead of
+ * bus-faulting the secure world through the dead Secure alias. */
+void ap_mbist_nsc_close(void);
+#endif
+
 static inline volatile uint32_t *sys_ahbp_ns_reg(uint32_t idx)
 {
 	return (volatile uint32_t *)(SYS_AHBP_NS_BASE + (idx << 2));
@@ -73,9 +86,11 @@ int bk_ap_sys_secure_open(void)
 	/* Enable the AP AHBP peripheral clocks before touching the AP MPC/PPHS. The
 	 * AP MPC controllers and the PPHS live on the AP AHBP sub-bus, which is
 	 * unclocked right after the domain powers up; accessing them first raises a
-	 * bus fault. The AP SYS region is still Secure here (the PPHS runs below), so
-	 * the AHBP clock register is written through the Secure alias. */
-	*(volatile uint32_t *)(SOC_SYS_AHBP_REG_BASE + (0xAu << 2)) = 0xFFFFFFFFu;
+	 * bus fault. The AP SYS region is Secure on the first call, so the AHBP
+	 * clock register is written through the Secure alias; once PPHS has run the
+	 * window is Non-Secure and every later call must use the NS alias. */
+	*(volatile uint32_t *)((s_ap_sys_is_ns ? SYS_AHBP_NS_BASE :
+				SOC_SYS_AHBP_REG_BASE) + (0xAu << 2)) = 0xFFFFFFFFu;
 	__DSB();
 	__ISB();
 
@@ -90,6 +105,10 @@ int bk_ap_sys_secure_open(void)
 	if (bk_pphs_apply_ap_config_from_flash() != BK_OK) {
 		return -1;
 	}
+	s_ap_sys_is_ns = true;
+#if CONFIG_AP_MBIST_NSC
+	ap_mbist_nsc_close();
+#endif
 
 	__DSB();
 	__ISB();

@@ -77,6 +77,14 @@ if(CONFIG_AP_CACHE_NSC)
 	target_compile_definitions(platform_s PUBLIC CONFIG_AP_CACHE_NSC)
 endif()
 
+# NSC AP MEM_CHECK window gateways for the NS cpu0_app AP MBIST sweep (see
+# ap_mbist_nsc.c). Keeps the Secure-only MCHK window out of the NS address map
+# and forwards validated single-register accesses instead.
+if(CONFIG_AP_MBIST_NSC)
+	target_sources(platform_s PRIVATE ap_mbist_nsc.c)
+	target_compile_definitions(platform_s PUBLIC CONFIG_AP_MBIST_NSC)
+endif()
+
 # NSC bootloader-version gateway for the NS cpu0_app (see bootloader_nsc.c).
 # The stamp reader is the shared bl2_version.c (same copy as BL2) so both
 # worlds report the same version; the gateway only crosses the CMSE boundary.

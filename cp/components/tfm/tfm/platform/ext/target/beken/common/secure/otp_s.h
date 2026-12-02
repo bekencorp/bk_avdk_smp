@@ -46,6 +46,8 @@ void otp_sleep(void);
 bk_err_t        otp_read(uint8_t map_id, uint32_t item, uint8_t *buf, uint32_t size);
 bk_err_t        otp_update(uint8_t map_id, uint32_t item, const uint8_t *buf, uint32_t size);
 otp_privilege_t otp_read_permission(uint8_t map_id, uint32_t item);
+bk_err_t        otp_read_word_permission(uint8_t map_id, uint32_t item, uint32_t word_index,
+					 otp_privilege_t *permission);
 bk_err_t        otp_write_permission(uint8_t map_id, uint32_t item, otp_privilege_t permission);
 bk_err_t        otp_write_mask(uint8_t map_id, uint32_t item, otp_privilege_t permission);
 

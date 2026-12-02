@@ -108,6 +108,33 @@ otp_privilege_t otp_read_permission(uint8_t map_id, uint32_t item)
 	return priv;
 }
 
+/* Permission of one 32-bit word inside an item. Unlike otp_read_permission(),
+ * an OTP busy timeout or an invalid item/word index is reported as an error so
+ * the NSC caller can tell "cannot read" from a real OTP_NO_ACCESS lock. */
+bk_err_t otp_read_word_permission(uint8_t map_id, uint32_t item, uint32_t word_index,
+				  otp_privilege_t *permission)
+{
+	const otp_item_t *it;
+
+	if (permission == NULL) {
+		return BK_ERR_OTP_READ_BUFFER_NULL;
+	}
+	if (!otp_item_valid(map_id, item)) {
+		return BK_ERR_OTP_INDEX_WRONG;
+	}
+	it = otp_item(map_id, item);
+	if (word_index >= ((uint32_t)it->allocated_size / 4U)) {
+		return BK_ERR_OTP_ADDR_OUT_OF_RANGE;
+	}
+	if (otp_active() != 0) {
+		otp_sleep();
+		return BK_ERR_OTP_INIT_FAIL;
+	}
+	*permission = (otp_privilege_t)otp_perm_word(map_id, (it->offset / 4U) + word_index);
+	otp_sleep();
+	return BK_OK;
+}
+
 bk_err_t otp_read(uint8_t map_id, uint32_t item, uint8_t *buf, uint32_t size)
 {
 	const otp_item_t *it;
