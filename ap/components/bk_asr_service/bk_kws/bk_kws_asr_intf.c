@@ -30,8 +30,6 @@ typedef struct {
 } bkkws_auth_host_ops_t;
 
 extern int bkkws_auth_set_host_ops(const bkkws_auth_host_ops_t *ops);
-extern int bkkws_auth_set_cred(const char *id, const char *key);
-extern int bkkws_auth_get_cred(char *id, char *key);
 extern int bkkws_auth_get_license_id(char *buf);
 extern int bkkws_auth_set_cipher(const char *hex, unsigned int crc);
 
@@ -301,27 +299,6 @@ static void cli_kws_op_cmd(char *pcWriteBuffer, int xWriteBufferLen, int argc, c
         return;
     }
 
-    if (strcmp(argv[1], "set_auth") == 0) {
-        if ((argc != 4) || (os_strlen(argv[2]) != 16) || (os_strlen(argv[3]) != 32)) {
-            os_printf("usage: beken_kws set_auth <16-char-id> <32-char-key>");
-            return;
-        }
-        os_printf("%s", (bkkws_auth_set_cred(argv[2], argv[3]) == 0) ? "success" : "fail");
-        return;
-    }
-
-    if (strcmp(argv[1], "get_auth") == 0) {
-        char id[17] = {0};
-        char key[33] = {0};
-
-        if (bkkws_auth_get_cred(id, key) != 0) {
-            os_printf("not found");
-            return;
-        }
-        os_printf("id:%s key:%s", id, key);
-        return;
-    }
-
     if (strcmp(argv[1], "get_id") == 0) {
         if (bkkws_auth_get_license_id(tmp_buf) != 0) {
             return;
@@ -345,7 +322,7 @@ static void cli_kws_op_cmd(char *pcWriteBuffer, int xWriteBufferLen, int argc, c
 }
 
 static const struct cli_command kws_cmds[] = {
-    {"beken_kws", "set_auth|get_auth|get_id|set_ciphertext", cli_kws_op_cmd},
+    {"beken_kws", "get_id|set_ciphertext", cli_kws_op_cmd},
 };
 #endif
 

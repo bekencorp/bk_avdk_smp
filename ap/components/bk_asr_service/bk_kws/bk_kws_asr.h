@@ -35,6 +35,7 @@ int bk_tflite_asr_set_model_from_file(int model_id, const char *path);
 int bk_tflite_asr_set_model_from_array(int model_id);
 int bk_tflite_asr_switch_model(int model_id);
 
+int bkkws_auth_set_default_cred(const char *id, const char *key);
 typedef enum {
     BK_KWS_NONE = 0,
     BK_KWS_ARMINO,

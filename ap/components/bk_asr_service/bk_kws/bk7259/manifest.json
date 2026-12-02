@@ -1,21 +1,21 @@
 {
   "name": "kws_model",
   "soc": "bk7259",
-  "version": "20261117_135112",
+  "version": "20261124_153003",
   "sdk": "unknown",
-  "source": "f2b81e4",
+  "source": "a579590",
   "perf_log": false,
   "verbose_log": false,
   "libraries": [
     {
       "file": "libkws_model.a",
       "variant": "builtin",
-      "size": 260794
+      "size": 260134
     },
     {
       "file": "libkws_model_vfs.a",
       "variant": "vfs",
-      "size": 138714
+      "size": 138054
     }
   ],
   "models": [
