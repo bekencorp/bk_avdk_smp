@@ -466,6 +466,18 @@ otp_privilege_t bk_otp_apb_read_permission(otp1_id_t item)
 	return ret_permission;
 }
 
+otp_privilege_t bk_otp_apb_read_permission_by_location(uint32_t location)
+{
+	otp_privilege_t permission;
+	otp_privilege_t mask;
+
+	OTP_ACTIVE(1)
+	permission = otp_hal_read_otp_permission(&s_otp.hal, location);
+	mask = otp_hal_read_otp_mask(&s_otp.hal, location);
+	OTP_SLEEP()
+	return max(permission, mask);
+}
+
 otp_privilege_t bk_otp_ahb_read_permission(otp2_id_t item)
 {
 	OTP_ACTIVE(2)
