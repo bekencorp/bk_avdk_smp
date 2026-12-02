@@ -1479,7 +1479,9 @@ lws_h2_parse_end_of_frame(struct lws *wsi)
 #if defined(LWS_WITH_CLIENT)
 		if (wsi->client_h2_alpn && !wsi->client_mux_migrated &&
 		    !(h2n->flags & LWS_H2_FLAG_SETTINGS_ACK)) {
+#if 0
 			struct lws_h2_protocol_send *pps;
+#endif
 
 			/* migrate original client ask on to substream 1 */
 #if defined(LWS_WITH_FILE_OPS)
@@ -1582,8 +1584,24 @@ lws_h2_parse_end_of_frame(struct lws *wsi)
 
 			/* set our initial window size */
 			if (!wsi->h2.initialized) {
+				#if 0
 				wsi->txc.tx_cr = (int32_t)
 				     h2n->peer_set.s[H2SET_INITIAL_WINDOW_SIZE];
+				#else
+								/*
+				 * SETTINGS_INITIAL_WINDOW_SIZE applies to stream
+				 * windows only: the connection window starts at
+				 * 65535 and is only changed by WINDOW_UPDATE
+				 * frames.  If we seed it from the peer's stream
+				 * setting instead (servers commonly advertise
+				 * 0x10000), a legal connection WINDOW_UPDATE of
+				 * +0x7fff0000 then computes one past the 2^31-1
+				 * cap and we wrongly GOAWAY the server.
+				 * [ported from upstream libwebsockets v5.1.0,
+				 *  lib/sansio/h2/http2.c]
+				 */
+				wsi->txc.tx_cr = 65535;
+				#endif
 
 				lwsl_info("%s: initial tx credit for us to "
 					  "write on nwsi %s: %d\n", __func__,
@@ -1593,6 +1611,11 @@ lws_h2_parse_end_of_frame(struct lws *wsi)
 
 			lws_callback_on_writable(h2n->swsi);
 
+			/* Disabled: lws_h2_parse_frame_header() already queued the
+			 * SETTINGS ack for this frame. Sending a second one makes the
+			 * peer see an ack with no outstanding SETTINGS, which strict
+			 * servers (AWS KVS) treat as PROTOCOL_ERROR + GOAWAY. */
+#if 0
 			if (!wsi->h2_acked_settings ||
 			    !(wsi->flags & LCCSCF_H2_QUIRK_NGHTTP2_END_STREAM)
 			) {
@@ -1603,6 +1626,7 @@ lws_h2_parse_end_of_frame(struct lws *wsi)
 				lwsl_info("%s: SETTINGS ack PPS\n", __func__);
 				wsi->h2_acked_settings = 1;
 			}
+#endif
 
 			/* also attach any queued guys */
 
@@ -2616,21 +2640,45 @@ lws_h2_client_handshake(struct lws *wsi)
 		simp = wsi->stash->cis[CIS_ADDRESS];
 	}
 
+	/* AWS KVS rejects HTTP/2 requests that carry only the Host header;
+	 * keep the original vendor code below but use :authority instead. */
+
 //	n = lws_hdr_total_length(wsi, _WSI_TOKEN_CLIENT_ORIGIN);
 //	simp = lws_hdr_simple_ptr(wsi, _WSI_TOKEN_CLIENT_ORIGIN);
-#if 0
+
+	/*
+	 * :authority carries the URI authority, host[:port].  A bare IPv6
+	 * literal must be bracketed ("[2001:db8::1]"), otherwise the extra
+	 * ':' are taken as host / port separators and strict h2 peers reject
+	 * the stream.  Domains and IPv4 are emitted unchanged.
+	 * [ported from upstream libwebsockets v5.1.0,
+	 *  lib/sansio/http/parsers.c: lws_http_client_authority()]
+	 */
+	if (n && simp) {
+		const char *c = strchr(simp, ':');
+		char v6[80];
+
+		if (simp[0] != '[' && c && strchr(c + 1, ':') &&
+		    strlen(simp) + 3 <= sizeof(v6)) {
+			lws_snprintf(v6, sizeof(v6), "[%s]", simp);
+			simp = v6;
+			n = (int)strlen(v6);
+		}
+	}
+
+#if 1
 	if (n && simp && lws_add_http_header_by_token(wsi,
 				WSI_TOKEN_HTTP_COLON_AUTHORITY,
 				(unsigned char *)simp, n, &p, end))
 		goto fail_length;
 #endif
 
-
+#if 0
 	if (/*!wsi->client_h2_alpn && */n && simp &&
 	    lws_add_http_header_by_token(wsi, WSI_TOKEN_HOST,
 				(unsigned char *)simp, n, &p, end))
 		goto fail_length;
-
+#endif
 
 	if (wsi->flags & LCCSCF_HTTP_MULTIPART_MIME) {
 		p1 = lws_http_multipart_headers(wsi, p);
