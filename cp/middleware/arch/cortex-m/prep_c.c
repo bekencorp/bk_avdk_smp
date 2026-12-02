@@ -86,10 +86,29 @@ __STATIC_FORCEINLINE void sys_memset_word(uint32_t *b, uint32_t word_cnt)
  * @brief Full C support initialization
  *
  */
+__attribute__((optimize("-O3"))) \
+__attribute__((section(".iram"))) \
+__attribute__((noinline))
+void b_bss_fill_ram(uint32_t *p, uint32_t words)
+{
+    while (words >= 8) {
+        p[0] = 0;
+        p[1] = 0;
+        p[2] = 0;
+        p[3] = 0;
+        p[4] = 0;
+        p[5] = 0;
+        p[6] = 0;
+        p[7] = 0;
+        p += 8;
+        words -= 8;
+    }
+    while (words--)
+        *p++ = 0;
+}
+
 void b_bss_zero(void)
 {
-  void * memset(void *, int, unsigned int);
-
   typedef struct {
     uint32_t* dest;
     uint32_t  wlen;
@@ -99,37 +118,45 @@ void b_bss_zero(void)
   extern const __zero_table_t __zero_table_end__;
 
   for (__zero_table_t const* pTable = &__zero_table_start__; pTable < &__zero_table_end__; ++pTable) {
-    memset(pTable->dest, 0, pTable->wlen*sizeof(uint32_t));
+    b_bss_fill_ram(pTable->dest, pTable->wlen);
   }
 }
-
-void b_data_copy(void)
-{
-  void * memcpy(void *, const void *, unsigned int);
 
   typedef struct {
     uint32_t const* src;
     uint32_t* dest;
     uint32_t  wlen;
-  } __copy_table_t;
+} boot_copy_table_t;
 
-  extern const __copy_table_t __copy_table_start__;
-  extern const __copy_table_t __copy_table_end__;
+extern const boot_copy_table_t __copy_table_start__;
+extern const boot_copy_table_t __copy_table_end__;
 
-  __copy_table_t const* pTable = &__copy_table_start__;
-  /* The FIRST copy-table entry MUST be the IRAM block: the linker script
-   * (.copy.table) emits __iram_* first, and data_copy_block_ram lives in .iram.
-   * We memcpy that block first so the routine is resident before we call it.
-   * Do NOT reorder .copy.table without updating this assumption. */
+/* Copy the first copy-table entry (.iram). Must run before any IRAM resident
+ * routine is called. The first entry must stay the IRAM block. */
+void b_iram_copy(void)
+{
+  void * memcpy(void *, const void *, unsigned int);
+
+  boot_copy_table_t const* pTable = &__copy_table_start__;
+
   if (pTable < &__copy_table_end__) {
     memcpy(pTable->dest, pTable->src, pTable->wlen * sizeof(uint32_t));
     /* Instruction barrier: ensure the just-copied IRAM code is visible to the
-     * instruction fetch before data_copy_block_ram is executed from IRAM. */
+     * instruction fetch before it is executed from IRAM. */
     __DSB();
     __ISB();
-    ++pTable;
   }
-  /* Remaining entries (e.g. .data): run copy from IRAM to reduce Flash contention. */
+}
+
+/* Copy the remaining copy-table entries (.data) from IRAM. The IRAM block was
+ * already copied by b_iram_copy(). */
+void b_data_copy(void)
+{
+  boot_copy_table_t const* pTable = &__copy_table_start__;
+
+  if (pTable < &__copy_table_end__)
+    ++pTable;
+
   for (; pTable < &__copy_table_end__; ++pTable) {
     data_copy_block_ram(pTable->dest, pTable->src, pTable->wlen);
   }
@@ -208,6 +235,7 @@ void b_prep_entry_main(void)
     uint32_t core_id = portGET_CORE_ID();
     if (core_id == 0) {
 #endif
+		b_iram_copy();
 		b_bss_zero();
 		b_data_copy();
 #if CONFIG_SOC_SMP
