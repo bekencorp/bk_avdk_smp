@@ -343,13 +343,13 @@ static int SC4336_Init(ISP_PORT IspPort, vsi_u8_t snsDev)
 {
     if (SC4336_720P_CalibParam_dynamic == NULL)
     {
-        SC4336_720P_CalibParam_dynamic = CSI_CALIB_MALLOC(sizeof(GC2053_720P_CalibParam));
+        SC4336_720P_CalibParam_dynamic = CSI_CALIB_MALLOC(sizeof(GC2053_1080P_CalibParam));
         if (SC4336_720P_CalibParam_dynamic == NULL)
         {
             LOGE("Failed to malloc SC4336_720P_CalibParam_dynamic\n");
             return BK_FAIL;
         }
-        os_memcpy(SC4336_720P_CalibParam_dynamic, &GC2053_720P_CalibParam, sizeof(GC2053_720P_CalibParam));
+        os_memcpy(SC4336_720P_CalibParam_dynamic, &GC2053_1080P_CalibParam, sizeof(GC2053_1080P_CalibParam));
     }
 
     SC4336_DEVICE_S *pSC4336Dev = SC4336_GetSensorDev(IspPort);
@@ -984,7 +984,7 @@ static avdk_err_t sc4336_ioctl(bk_camera_sensor_ctlr_t *controller, uint32_t cmd
 
             AVDK_RETURN_ON_FALSE(out, AVDK_ERR_INVAL, TAG, "default cproc arg is NULL");
             /* sc4336 reuses GC2053 calib data */
-            src = &GC2053_720P_CalibParam.modules.cproc;
+            src = &GC2053_1080P_CalibParam.modules.cproc;
             out->enable = src->enable ? 1 : 0;
             out->op_type = src->opType;
             out->manual.brightness = src->manualAttr.brightness;

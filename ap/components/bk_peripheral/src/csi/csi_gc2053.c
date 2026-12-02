@@ -192,7 +192,7 @@ typedef struct vsiGC2053_DEVICE_S {
 
 static GC2053_DEVICE_S *GC2053Dev[ISP_DEV_CNT][ISP_PORT_CNT] = {0};
 
-static ISP_CALIB_DATA_S * GC2053_720P_CalibParam_dynamic = NULL;
+static ISP_CALIB_DATA_S * GC2053_1080P_CalibParam_dynamic = NULL;
 
 static GC2053_DEVICE_S *GC2053_GetSensorDev(ISP_PORT IspPort)
 {
@@ -262,15 +262,15 @@ static int GC2053_InitRegInfo(ISP_PORT IspPort)
 
 static int GC2053_Init(ISP_PORT IspPort, vsi_u8_t snsDev)
 {
-    if (GC2053_720P_CalibParam_dynamic == NULL)
+    if (GC2053_1080P_CalibParam_dynamic == NULL)
     {
-        GC2053_720P_CalibParam_dynamic = CSI_CALIB_MALLOC(sizeof(GC2053_720P_CalibParam));
-        if (GC2053_720P_CalibParam_dynamic == NULL)
+        GC2053_1080P_CalibParam_dynamic = CSI_CALIB_MALLOC(sizeof(GC2053_1080P_CalibParam));
+        if (GC2053_1080P_CalibParam_dynamic == NULL)
         {
-            LOGE("Failed to malloc GC2053_720P_CalibParam_dynamic\n");
+            LOGE("Failed to malloc GC2053_1080P_CalibParam_dynamic\n");
             return BK_FAIL;
         }
-        os_memcpy(GC2053_720P_CalibParam_dynamic, &GC2053_720P_CalibParam, sizeof(GC2053_720P_CalibParam));
+        os_memcpy(GC2053_1080P_CalibParam_dynamic, &GC2053_1080P_CalibParam, sizeof(GC2053_1080P_CalibParam));
     }
 
     GC2053_DEVICE_S *pGC2053Dev = GC2053_GetSensorDev(IspPort);
@@ -311,10 +311,10 @@ static int GC2053_Exit(ISP_PORT IspPort)
 
     vsios_i2c_sys_exit(pGC2053Dev->i2cBus);
 
-    if (GC2053_720P_CalibParam_dynamic != NULL)
+    if (GC2053_1080P_CalibParam_dynamic != NULL)
     {
-        CSI_CALIB_FREE(GC2053_720P_CalibParam_dynamic);
-        GC2053_720P_CalibParam_dynamic = NULL;
+        CSI_CALIB_FREE(GC2053_1080P_CalibParam_dynamic);
+        GC2053_1080P_CalibParam_dynamic = NULL;
     }
 
     os_free(pGC2053Dev);
@@ -463,7 +463,7 @@ static int GC2053_SetStream(ISP_PORT IspPort, vsi_bool_t stream)
 
 static int GC2053_SetIspDefault(ISP_PORT IspPort)
 {
-    VSI_MPI_ISP_SetCalib(IspPort, GC2053_720P_CalibParam_dynamic);
+    VSI_MPI_ISP_SetCalib(IspPort, GC2053_1080P_CalibParam_dynamic);
 
     return BK_OK;
 }
@@ -1160,7 +1160,7 @@ static avdk_err_t gc2053_ioctl(bk_camera_sensor_ctlr_t *controller, uint32_t cmd
             const ISP_CPROC_ATTR_S *src;
 
             AVDK_RETURN_ON_FALSE(out, AVDK_ERR_INVAL, TAG, "default cproc arg is NULL");
-            src = &GC2053_720P_CalibParam.modules.cproc;
+            src = &GC2053_1080P_CalibParam.modules.cproc;
             out->enable = src->enable ? 1 : 0;
             out->op_type = src->opType;
             out->manual.brightness = src->manualAttr.brightness;
