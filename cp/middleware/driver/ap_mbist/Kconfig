@@ -2,20 +2,29 @@ config AP_MBIST_ENABLE
 	bool "Call the AP MBIST/MCHECK hook before the AP starts"
 	default y
 	depends on SOC_BK7259
-	depends on SPE = 1
 	help
 		Call ap_mbist_autostart() from driver_init(), before the shared
 		PSRAM controller is initialized, so the sweep and the OTP repair
 		write finish before any PSRAM access and before the CP application
 		starts. Running it first also keeps the sweep's AP-domain power
 		cycle from invalidating the PSRAM controller/pad state that the AP
-		needs for its first PSRAM access. The AP MBIST module is always
-		compiled and linked; this switch decides whether the AP start path
-		calls it and reserves the fixed 4 KB stub window in CP RAM. The sweep
-		is skipped once the 58 OTP_M55SUB_MEMCHECK lock fields are programmed.
-		The sweep runs from the CP Secure world and writes the MEM_CHECK/OTP
-		registers directly, so it is limited to SPE builds and stays off in
-		the TF-M secure project.
+		needs for its first PSRAM access. When set, the AP MBIST module is
+		compiled and linked, the AP start path calls it, and the fixed 4 KB
+		stub window is reserved in CP RAM. The sweep is skipped once the 58
+		OTP_M55SUB_MEMCHECK lock fields are programmed.
+		The MEM_CHECK window and the AP SYS_CFG clock/reset registers are
+		Secure Only; a CP Secure build touches them directly, and the TF-M
+		Non-Secure CP reaches them through the NSC gateways in
+		ap_mbist_nsc.c. The AP stubs themselves stay linked for the Secure
+		0x2C view, so both builds boot the same payloads.
+		This switch is on by default for every SOC_BK7259 build. A Non-Secure
+		CP build also needs CONFIG_TFM_OTP_NSC (default y for TF-M builds)
+		for the OTP repair path; the compile-time check rejects
+		AP_MBIST_ENABLE without it.
+		WARNING: on a blank part the first boot programs and locks
+		OTP_M55SUB_MEMCHECK; that step is irreversible. On a development
+		board set AP_MBIST_SELFTEST=y (repair set kept in RAM, OTP untouched)
+		or AP_MBIST_ENABLE=n.
 
 config AP_MBIST_SELFTEST
 	bool "AP MBIST self-test: keep the repair set in RAM, never write OTP"

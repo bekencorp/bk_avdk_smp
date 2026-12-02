@@ -56,9 +56,15 @@ static void l2_cache_active(void)
     REG32(0xE000ED94u) = 0x7u;
     mbist_dsb();
 
-    for (uint32_t off = 0u; off < 0x20000u; off += 0x4000u) {
-        REG32(cached_base | off) = 0x1u;
-        REG32(cached_base | (off + 0x20u)) = 0x1u;
+    /* L2 data RAM sample: 8 ways x 4 banks, 32 writes total.
+     * Way stride 0x4000 is one 16 KB way, so a fixed set walks way0..7;
+     * bank stride 0x20 is one cache line and bank = PA[6:5], set = PA[13:5],
+     * so the bank loop visits set0..3 and all four data-RAM banks.
+     * Full tag-RAM coverage stays in l2_cache_init() (0x77C invalidate by way). */
+    for (uint32_t way = 0u; way < 8u; way++) {
+        for (uint32_t bank = 0u; bank < 4u; bank++) {
+            REG32(cached_base + (way * 0x4000u) + (bank * 0x20u)) = 0x1u;
+        }
     }
 }
 #endif

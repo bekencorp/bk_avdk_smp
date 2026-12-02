@@ -120,7 +120,7 @@ static void memory_active_ap(void)
     MEM_ACTIVE_END(15);
 
     MEM_ACTIVE_BEGIN(16);
-    REG32(0x48200010u) = 0x28100000u;
+    REG32(0x48200010u) = 0x28180000u;
     REG32(0x48200008u) |= 0x1u;
     REG32(0x48200008u) &= ~0x1u;
     MEM_ACTIVE_END(16);

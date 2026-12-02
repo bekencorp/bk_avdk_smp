@@ -70,6 +70,13 @@
 
 #include "ap_mbist.h"
 #include "ap_mbist_payloads.h"
+#if !CONFIG_SPE
+#include "tfm_ap_mbist_nsc.h"
+#include "tfm_otp_nsc.h"
+#if CONFIG_AP_MBIST_ENABLE && !CONFIG_TFM_OTP_NSC
+#error "AP MBIST on a Non-Secure CP needs CONFIG_TFM_OTP_NSC for the OTP repair path"
+#endif
+#endif
 
 /* Self-test switch (Kconfig AP_MBIST_SELFTEST). When set, the sweep prints the
  * MCHECK result and keeps it in RAM for the AP boot path, but never programs
@@ -104,6 +111,73 @@ extern void bk_task_wdt_feed(void);
 #define AP_SYS_CFG_BASE   ((volatile uint32_t *)(0x48000000U + SOC_ADDR_OFFSET))
 #define AP_MCHK_CFG_BASE  ((volatile uint32_t *)(0x48010000U + SOC_ADDR_OFFSET))
 
+/* The AP MEM_CHECK window is Secure Only, and the AP SYS_CFG block is still
+ * Secure while the sweep runs from driver_init(), before the AP PPHS is
+ * applied. A Secure CP touches both directly; the TF-M Non-Secure CP reaches
+ * them through the validated NSC gateways. */
+#if CONFIG_SPE
+static inline uint32_t ap_mchk_read(uint32_t reg)
+{
+	return AP_MCHK_CFG_BASE[reg];
+}
+
+static inline void ap_mchk_write(uint32_t reg, uint32_t value)
+{
+	AP_MCHK_CFG_BASE[reg] = value;
+}
+
+static inline uint32_t ap_syscfg_read(uint32_t reg)
+{
+	return AP_SYS_CFG_BASE[reg];
+}
+
+static inline void ap_syscfg_write(uint32_t reg, uint32_t value)
+{
+	AP_SYS_CFG_BASE[reg] = value;
+}
+#else
+/* Sticky gateway failure: the NS sweep cannot program the AP clock/EMA state or
+ * drive the MCHK engine without the Secure-only registers, so a rejected
+ * gateway call must fail the sweep instead of being silently dropped. The MCHK
+ * and SYS_CFG gateways are closed once the AP PPHS has been applied, so a late
+ * call lands here as well. */
+static bool s_ns_gateway_fault;
+
+static inline uint32_t ap_mchk_read(uint32_t reg)
+{
+	uint32_t value = 0U;
+
+	if (psa_ap_mchk_read(reg, &value) != BK_OK) {
+		s_ns_gateway_fault = true;
+	}
+	return value;
+}
+
+static inline void ap_mchk_write(uint32_t reg, uint32_t value)
+{
+	if (psa_ap_mchk_write(reg, value) != BK_OK) {
+		s_ns_gateway_fault = true;
+	}
+}
+
+static inline uint32_t ap_syscfg_read(uint32_t reg)
+{
+	uint32_t value = 0U;
+
+	if (psa_ap_syscfg_read(reg, &value) != BK_OK) {
+		s_ns_gateway_fault = true;
+	}
+	return value;
+}
+
+static inline void ap_syscfg_write(uint32_t reg, uint32_t value)
+{
+	if (psa_ap_syscfg_write(reg, value) != BK_OK) {
+		s_ns_gateway_fault = true;
+	}
+}
+#endif
+
 #define AP_MCHK_RESET_CFG    0x06U   /* Reg02: clear mbist_en/mchk_en, hold sw_reset */
 #define AP_MCHK_READY_CFG    0x07U   /* Reg02: release sw_reset, wait for TRIGGER */
 #define AP_MCHK_TRIGGER_CFG  0x3FU   /* Reg02: MBIST + MCHECK */
@@ -135,10 +209,15 @@ extern void bk_task_wdt_feed(void);
  * no backup/restore is needed; no RAM/partition CSV change is required.
  * The CP copies both payloads from the CP image before releasing the AP, so no
  * flash XIP, AP HSRAM or AP heap is involved. */
-#define AP_STUB_CPU0_ADDR   (0x2C05C000U + SOC_ADDR_OFFSET)   /* vector + code (1 KB) */
+#define AP_STUB_CPU0_ADDR   (0x2C05C000U + SOC_ADDR_OFFSET)   /* CP view: staging + status */
 #define AP_STUB_CPU0_RAM    (0x2C05C400U + SOC_ADDR_OFFSET)   /* data/bss/stack (1 KB) */
 #define AP_STUB_CPU1_RAM    (0x2C05C800U + SOC_ADDR_OFFSET)   /* data/bss/stack (1 KB) */
-#define AP_STUB_CPU1_ADDR   (0x2C05CC00U + SOC_ADDR_OFFSET)   /* vector + code (1 KB) */
+#define AP_STUB_CPU1_ADDR   (0x2C05CC00U + SOC_ADDR_OFFSET)   /* CP view: staging + status */
+/* Boot vector seen by the AP core. It resets Secure and fetches through the
+ * Secure SRAM alias in both projects, so the payloads stay linked for the
+ * 0x2C view even when the CP staging path runs Non-Secure. */
+#define AP_STUB_CPU0_VEC    0x2C05C000U
+#define AP_STUB_CPU1_VEC    0x2C05CC00U
 #define AP_STUB_CPU0_SIZE   0x400U
 #define AP_STUB_CPU1_SIZE   0x400U
 #define AP_STUB_WINDOW_SIZE 0x1000U
@@ -394,13 +473,13 @@ static inline void ana_set(uint32_t reg, uint32_t value)
 
 static void mchk_reset_ready(void)
 {
-	AP_MCHK_CFG_BASE[0x2] = AP_MCHK_RESET_CFG;
-	AP_MCHK_CFG_BASE[0x2] = AP_MCHK_READY_CFG;
+	ap_mchk_write(0x2U, AP_MCHK_RESET_CFG);
+	ap_mchk_write(0x2U, AP_MCHK_READY_CFG);
 }
 
 static void mchk_sw_reset_hold(void)
 {
-	AP_MCHK_CFG_BASE[0x2] &= ~0x1U;
+	ap_mchk_write(0x2U, ap_mchk_read(0x2U) & ~0x1U);
 }
 
 static void hold_ap_in_reset(void)
@@ -424,14 +503,20 @@ static void save_state(ap_saved_t *s)
 	s->reg14_alo2core = (ana_get(14U) & (0x1U << 0)) != 0U;
 	s->reg14_psram_en = (ana_get(14U) & (0x1U << 31)) != 0U;
 	s->reg41_aux      = ana_get(41U) & (0xFU << 28);
+#if CONFIG_SPE
 	s->ppro_f         = AP_PPRO_CFG_BASE[0xFU];
+#else
+	/* PPRO is Secure Only. The sweep runs before the AP PPHS, so the AP master
+	 * keeps its Secure reset attribute and there is no PPRO state to save. */
+	s->ppro_f         = 0U;
+#endif
 	s->cksel_core     = sys_ll_get_cpu_clk_div_mode1_cksel_core();
 	s->ckdiv_core     = sys_ll_get_cpu_clk_div_mode1_ckdiv_core();
 	s->vdddig         = sys_hal_vdddig_h_vol_get();
 	s->ana16          = ana_get(16U);
-	s->ap_clk         = AP_SYS_CFG_BASE[0x8];
+	s->ap_clk         = ap_syscfg_read(0x8U);
 	for (uint32_t i = 0U; i < 4U; i++) {
-		s->ema[i] = AP_SYS_CFG_BASE[0x50U + i];
+		s->ema[i] = ap_syscfg_read(0x50U + i);
 	}
 }
 
@@ -476,7 +561,9 @@ static void restore_state(const ap_saved_t *s)
 	v = ana_get(10U) & ~(0x1U << 9);
 	ana_set(10U, v);
 
+#if CONFIG_SPE
 	AP_PPRO_CFG_BASE[0xFU] = s->ppro_f;
+#endif
 
 	/* CP operating point: raise VDDDIG before the clock when going up. */
 	if (s->vdddig > sys_hal_vdddig_h_vol_get()) {
@@ -507,9 +594,9 @@ static void restore_state(const ap_saved_t *s)
 			v = ana_get(10U) & ~(0x1U << 9);
 			ana_set(10U, v);
 			bk_delay_us(200);
-			AP_SYS_CFG_BASE[0x8] = s->ap_clk;
+			ap_syscfg_write(0x8U, s->ap_clk);
 		} else {
-			AP_SYS_CFG_BASE[0x8] = s->ap_clk;
+			ap_syscfg_write(0x8U, s->ap_clk);
 			bk_delay_us(20);
 			v = ana_get(10U) | (0x1U << 9);
 			ana_set(10U, v);
@@ -524,8 +611,8 @@ static void restore_state(const ap_saved_t *s)
 	 * two-write protocol as ap_program_ema(): the first write re-arms the latch
 	 * with the 0x5A key, the second write commits the saved 0xA5-keyed value. */
 	for (uint32_t i = 0U; i < 4U; i++) {
-		AP_SYS_CFG_BASE[0x50U + i] = (s->ema[i] & 0x00FFFFFFU) | (0x5AU << 24);
-		AP_SYS_CFG_BASE[0x50U + i] = s->ema[i];
+		ap_syscfg_write(0x50U + i, (s->ema[i] & 0x00FFFFFFU) | (0x5AU << 24));
+		ap_syscfg_write(0x50U + i, s->ema[i]);
 	}
 }
 
@@ -685,8 +772,12 @@ static void ap_init_pwo(void)
 	AP_PMU_CFG_BASE[0x2] = v;
 
 	/* AP access: bench clears PPRO_CFG[0xF] bits 3:2 so the M52 master can
-	 * reach the AP subsystem. The original value is restored after the test. */
+	 * reach the AP subsystem. The original value is restored after the test.
+	 * PPRO is Secure Only, so the TF-M build leaves it to the secure world; the
+	 * sweep runs before the AP PPHS, while the master is still Secure. */
+#if CONFIG_SPE
 	AP_PPRO_CFG_BASE[0xFU] &= ~((0x1U << 3) | (0x1U << 2));
+#endif
 
 	/* PSRAM enable: ana_reg14 bit31 (read-modify-write, no-op if already on). */
 	v = ana_get(14U) | (0x1U << 31);
@@ -775,7 +866,8 @@ static int ap_power_on(void)
 	AP_PMU_CFG_BASE[0x2] = v;
 
 	/* Cluster bus / CPU0 / CPU1 clocks. */
-	AP_SYS_CFG_BASE[0xA] |= ((0x1U << 21) | (0x1U << 20) | (0x1U << 0));
+	ap_syscfg_write(0xAU, ap_syscfg_read(0xAU) |
+			((0x1U << 21) | (0x1U << 20) | (0x1U << 0)));
 
 	return 0;
 }
@@ -784,26 +876,26 @@ static int ap_power_on(void)
  * WFI. Returns 0 on success, -1 on timeout (dbg is filled for the caller). */
 static int ap_boot_cores(ap_dbg_t *dbg)
 {
-	uint32_t sys4_before = AP_SYS_CFG_BASE[0x4];
+	uint32_t sys4_before = ap_syscfg_read(0x4U);
 	uint32_t sys4_after;
 	uint32_t waited_us = 0U;
 	uint32_t sys3 = 0U;
 
 	/* Clean reset edge: SYS_CFG[4]/[5] only latch a vector for the *next*
 	 * reset, so the already-running AP cores must be held in reset first. */
-	AP_SYS_CFG_BASE[0x4] &= ~0x3U;
-	AP_SYS_CFG_BASE[0x5] &= ~0x3U;
+	ap_syscfg_write(0x4U, ap_syscfg_read(0x4U) & ~0x3U);
+	ap_syscfg_write(0x5U, ap_syscfg_read(0x5U) & ~0x3U);
 	*stub_status(AP_STUB_STATUS_CPU0) = 0U;
 	*stub_status(AP_STUB_STATUS_CPU1) = 0U;
 	bk_delay_us(200);
 	ap_dsb();
 
-	AP_SYS_CFG_BASE[0x4] = AP_STUB_CPU0_ADDR | 0x3U;
-	AP_SYS_CFG_BASE[0x5] = AP_STUB_CPU1_ADDR | 0x3U;
-	sys4_after = AP_SYS_CFG_BASE[0x4];
+	ap_syscfg_write(0x4U, AP_STUB_CPU0_VEC | 0x3U);
+	ap_syscfg_write(0x5U, AP_STUB_CPU1_VEC | 0x3U);
+	sys4_after = ap_syscfg_read(0x4U);
 
 	for (;;) {
-		sys3 = AP_SYS_CFG_BASE[0x3];
+		sys3 = ap_syscfg_read(0x3U);
 		if ((sys3 & 0x5U) == 0x5U) {
 			break;
 		}
@@ -833,7 +925,7 @@ static int ap_boot_cores(ap_dbg_t *dbg)
 			dbg->pmu2_before = s_pmu2_before;
 			dbg->pmu2_after  = AP_PMU_CFG_BASE[0x2];
 			dbg->pmu74       = AP_PMU_CFG_BASE[0x74];
-			dbg->sys3        = AP_SYS_CFG_BASE[0x3];
+			dbg->sys3        = ap_syscfg_read(0x3U);
 			dbg->sys4_before = sys4_before;
 			dbg->sys4_after  = sys4_after;
 		}
@@ -861,7 +953,8 @@ static void ap_pmu_big_reset(void)
 	AP_PMU_CFG_BASE[0x2] = v;
 
 	/* The cluster CPU/bus clocks are cleared across PMU rstn. */
-	AP_SYS_CFG_BASE[0xA] |= ((0x1U << 21) | (0x1U << 20) | (0x1U << 0));
+	ap_syscfg_write(0xAU, ap_syscfg_read(0xAU) |
+			((0x1U << 21) | (0x1U << 20) | (0x1U << 0)));
 }
 
 static int ap_reboot_cores(void)
@@ -871,16 +964,27 @@ static int ap_reboot_cores(void)
 	ap_dsb();
 	*stub_status(AP_STUB_STATUS_CPU0) = 0U;
 	*stub_status(AP_STUB_STATUS_CPU1) = 0U;
-	AP_SYS_CFG_BASE[0x4] = AP_STUB_CPU0_ADDR | 0x3U;
-	AP_SYS_CFG_BASE[0x5] = AP_STUB_CPU1_ADDR | 0x3U;
+	/* Clean reset edge like ap_boot_cores(): hold both cores, let the sw_rstn
+	 * clear take effect, then release them to the staged vectors. */
+	ap_syscfg_write(0x4U, ap_syscfg_read(0x4U) & ~0x3U);
+	ap_syscfg_write(0x5U, ap_syscfg_read(0x5U) & ~0x3U);
+	bk_delay_us(200);
+	ap_syscfg_write(0x4U, AP_STUB_CPU0_VEC | 0x3U);
+	ap_syscfg_write(0x5U, AP_STUB_CPU1_VEC | 0x3U);
 	ap_dsb();
 
-	/* sw_rstn = 1 in the writes above releases both cores to the new
-	 * vectors; ap_rstn was already released by ap_pmu_big_reset(). */
-	AP_SYS_CFG_BASE[0xA] |= ((0x1U << 21) | (0x1U << 20) | (0x1U << 0));
+	/* Do not touch SYS_CFG[0xA] here. ap_pmu_big_reset() already enabled the
+	 * cluster/CPU clocks before the cores were released, and the CPU1 stub
+	 * writes 0xFFFFFFFF to the same register as its first action. A
+	 * read-modify-write in this window races with that stub write: the CP can
+	 * read the pre-stub value, the stub then sets all clocks, and the CP write
+	 * restores the stale value, clearing the clocks the stub needs and hanging
+	 * CPU1 in its PHY wait. ap_boot_cores() has no such write either. */
 
 	for (;;) {
-		if ((AP_SYS_CFG_BASE[0x3] & 0x5U) == 0x5U) {
+		uint32_t sys3 = ap_syscfg_read(0x3U);
+
+		if ((sys3 & 0x5U) == 0x5U) {
 			break;
 		}
 		if (ap_mbist_aborted()) {
@@ -889,9 +993,9 @@ static int ap_reboot_cores(void)
 		if (waited_us >= (AP_WFI_TIMEOUT_MS * 1000U)) {
 			ATP_LOG("reboot: timeout sys3=0x%x sys4=0x%x sys5=0x%x "
 				"pmu2=0x%08x pmu74=0x%08x",
-				(unsigned)AP_SYS_CFG_BASE[0x3],
-				(unsigned)AP_SYS_CFG_BASE[0x4],
-				(unsigned)AP_SYS_CFG_BASE[0x5],
+				(unsigned)ap_syscfg_read(0x3U),
+				(unsigned)ap_syscfg_read(0x4U),
+				(unsigned)ap_syscfg_read(0x5U),
 				(unsigned)AP_PMU_CFG_BASE[0x2],
 				(unsigned)AP_PMU_CFG_BASE[0x74]);
 			return -1;
@@ -917,14 +1021,14 @@ static void ap_program_ema(uint32_t ema_h, uint32_t ema_l)
 	uint32_t eh = ema_h & 0x7U;
 	uint32_t el = ema_l & 0x7U;
 
-	AP_SYS_CFG_BASE[0x50] = (0x5AU << 24) | ((0x440U | eh) << 10) | (0x240U | eh);
-	AP_SYS_CFG_BASE[0x50] = (0xA5U << 24) | ((0x440U | eh) << 10) | (0x240U | eh);
-	AP_SYS_CFG_BASE[0x51] = (0x5AU << 24) | (0x900U | eh);
-	AP_SYS_CFG_BASE[0x51] = (0xA5U << 24) | (0x900U | eh);
-	AP_SYS_CFG_BASE[0x52] = (0x5AU << 24) | ((0x440U | el) << 10) | (0x240U | el);
-	AP_SYS_CFG_BASE[0x52] = (0xA5U << 24) | ((0x440U | el) << 10) | (0x240U | el);
-	AP_SYS_CFG_BASE[0x53] = (0x5AU << 24) | (0x900U | el);
-	AP_SYS_CFG_BASE[0x53] = (0xA5U << 24) | (0x900U | el);
+	ap_syscfg_write(0x50U, (0x5AU << 24) | ((0x440U | eh) << 10) | (0x240U | eh));
+	ap_syscfg_write(0x50U, (0xA5U << 24) | ((0x440U | eh) << 10) | (0x240U | eh));
+	ap_syscfg_write(0x51U, (0x5AU << 24) | (0x900U | eh));
+	ap_syscfg_write(0x51U, (0xA5U << 24) | (0x900U | eh));
+	ap_syscfg_write(0x52U, (0x5AU << 24) | ((0x440U | el) << 10) | (0x240U | el));
+	ap_syscfg_write(0x52U, (0xA5U << 24) | ((0x440U | el) << 10) | (0x240U | el));
+	ap_syscfg_write(0x53U, (0x5AU << 24) | (0x900U | el));
+	ap_syscfg_write(0x53U, (0xA5U << 24) | (0x900U | el));
 }
 
 static void ap_resolve_ema(uint8_t clk_cfg, uint32_t *h, uint32_t *l)
@@ -987,10 +1091,10 @@ static void ap_mbist_dbg_snapshot(uint32_t combo, uint8_t vol, uint8_t clk,
 	uint32_t ana16 = ana_get(16U);
 	uint32_t aon = (ana9 >> 16) & 0x7U;
 	uint32_t hs = (ana16 >> 11) & 0xFU;
-	uint32_t s50 = AP_SYS_CFG_BASE[0x50];
-	uint32_t s51 = AP_SYS_CFG_BASE[0x51];
-	uint32_t s52 = AP_SYS_CFG_BASE[0x52];
-	uint32_t s53 = AP_SYS_CFG_BASE[0x53];
+	uint32_t s50 = ap_syscfg_read(0x50U);
+	uint32_t s51 = ap_syscfg_read(0x51U);
+	uint32_t s52 = ap_syscfg_read(0x52U);
+	uint32_t s53 = ap_syscfg_read(0x53U);
 	uint32_t ema_h = (s50 >> 10) & 0x7U;
 	uint32_t ema_l = (s52 >> 10) & 0x7U;
 
@@ -1127,10 +1231,10 @@ static void dump_block_fails(uint8_t vol, uint8_t clk, uint8_t vdddig,
 			     ap_rc_t rc, uint8_t *out_mb, uint16_t *out_mc)
 {
 	/* Only printed when AP_MBIST_DEBUG is on; keep the read for -Werror. */
-	uint32_t mchk2 __attribute__((unused)) = AP_MCHK_CFG_BASE[2];
-	uint32_t mchk3 __attribute__((unused)) = AP_MCHK_CFG_BASE[3];
-	uint32_t mchk4 = AP_MCHK_CFG_BASE[4];
-	uint32_t mchk5 = AP_MCHK_CFG_BASE[5];
+	uint32_t mchk2 __attribute__((unused)) = ap_mchk_read(2U);
+	uint32_t mchk3 __attribute__((unused)) = ap_mchk_read(3U);
+	uint32_t mchk4 = ap_mchk_read(4U);
+	uint32_t mchk5 = ap_mchk_read(5U);
 
 	if (out_mb != NULL) {
 		*out_mb = (uint8_t)((mchk4 >> 16) & 0x3FU);
@@ -1175,7 +1279,7 @@ static void arm_one(uint8_t vol, uint8_t clk, uint8_t vdddig)
 	bk_delay_us(300);
 	route_aon_for_mbist(aon_sel_for_vol(vol));
 
-	v = AP_SYS_CFG_BASE[0x8] & ~clk_mask;
+	v = ap_syscfg_read(0x8U) & ~clk_mask;
 	if (clk == 1U) {
 		v |= (0x1U << 23);
 	} else if (clk == 2U) {
@@ -1183,7 +1287,7 @@ static void arm_one(uint8_t vol, uint8_t clk, uint8_t vdddig)
 	} else if (clk == 3U) {
 		v |= (0x1U << 23) | (0x1U << 4) | (0x0U << 2) | (0x1U << 0);
 	}
-	AP_SYS_CFG_BASE[0x8] = v;
+	ap_syscfg_write(0x8U, v);
 
 	bk_delay_us(100);
 }
@@ -1195,10 +1299,10 @@ static ap_rc_t fire_one(uint8_t vol, uint8_t clk, uint8_t vdddig,
 	uint32_t done = 0U;
 	uint32_t status;
 
-	AP_MCHK_CFG_BASE[0x2] = AP_MCHK_TRIGGER_CFG;
+	ap_mchk_write(0x2U, AP_MCHK_TRIGGER_CFG);
 
 	do {
-		done = AP_MCHK_CFG_BASE[3] & 0x11U;
+		done = ap_mchk_read(3U) & 0x11U;
 		if (done == 0x11U) {
 			break;
 		}
@@ -1224,7 +1328,7 @@ static ap_rc_t fire_one(uint8_t vol, uint8_t clk, uint8_t vdddig,
 		return AP_RC_POLL_TIMEOUT;
 	}
 
-	status = AP_MCHK_CFG_BASE[3];
+	status = ap_mchk_read(3U);
 	/* bit2 latches an MBIST block failure, bit5 a MCHECK failure; both are
 	 * real BIST verdicts (see the ATE 55 65 fix), while bit1 alone is PASS. */
 	if ((status & ((0x1U << 2) | (0x1U << 5))) != 0U) {
@@ -1293,7 +1397,7 @@ static uint32_t scan_repair(void)
 
 		for (uint32_t r = 0U; r < section->slot_count; r++) {
 			uint32_t slot = (uint32_t)section->start_slot + r;
-			uint32_t raw_field = AP_MCHK_CFG_BASE[8U + slot] >> 16;
+			uint32_t raw_field = ap_mchk_read(8U + slot) >> 16;
 			uint32_t field = parse_repair_field(raw_field, section->addr_bits);
 			uint32_t addr_mask = (section->addr_bits >= 16U) ?
 					     0x7FFFU : ((1U << (section->addr_bits - 1U)) - 1U);
@@ -1392,6 +1496,16 @@ static ap_result_t ap_sweep(void)
 	/* Latch combo0 EMA before the first boot so ISP/NPU sample the right pair. */
 	ap_resolve_ema(s_combos[0][1], &ema_h, &ema_l);
 	ap_program_ema(ema_h, ema_l);
+#if !CONFIG_SPE
+	/* A rejected NSC gateway call means the EMA margin or the AP clock state was
+	 * not programmed; the sweep would run on the wrong corner, so report no
+	 * verdict and leave OTP untouched (the boot retries). */
+	if (s_ns_gateway_fault) {
+		ATP_LOG("AP MBIST: Secure gateway rejected a register access, no verdict");
+		res.stage = AP_STAGE_NO_VERDICT;
+		return res;
+	}
+#endif
 
 	if (ap_boot_cores(&res.dbg) != 0) {
 		ATP_LOG("sweep: boot cores failed sys3=0x%x sys4=0x%x",
@@ -1400,14 +1514,14 @@ static ap_result_t ap_sweep(void)
 		return res;
 	}
 	ATP_LOG("boot ok: sys4=0x%x sys5=0x%x sys3=0x%x",
-		(unsigned)AP_SYS_CFG_BASE[0x4], (unsigned)AP_SYS_CFG_BASE[0x5],
-		(unsigned)AP_SYS_CFG_BASE[0x3]);
+		(unsigned)ap_syscfg_read(0x4U), (unsigned)ap_syscfg_read(0x5U),
+		(unsigned)ap_syscfg_read(0x3U));
 
 	/* s_repair_acc already holds valid OTP records preloaded by
 	 * ap_mbist_prepare(); scan_repair() only fills the remaining per-RAM
 	 * slots, so the section limit also caps the merged result. */
 	s_repair_overflow = false;
-	AP_MCHK_CFG_BASE[0x2] = AP_MCHK_READY_CFG;
+	ap_mchk_write(0x2U, AP_MCHK_READY_CFG);
 
 	{
 #if CONFIG_AP_MBIST_DEBUG
@@ -1438,8 +1552,8 @@ static ap_result_t ap_sweep(void)
 			if (ap_reboot_cores() != 0) {
 				res.stage = 1U;
 				res.combo_idx = (uint8_t)i;
-				res.dbg.sys3 = AP_SYS_CFG_BASE[0x3];
-				res.dbg.sys4_after = AP_SYS_CFG_BASE[0x4];
+				res.dbg.sys3 = ap_syscfg_read(0x3U);
+				res.dbg.sys4_after = ap_syscfg_read(0x4U);
 				return res;
 			}
 		}
@@ -1473,6 +1587,14 @@ static ap_result_t ap_sweep(void)
 			}
 			res.stage = (rc == AP_RC_FAIL_BIT_SET) ?
 				    AP_STAGE_BIST_FAIL : AP_STAGE_NO_VERDICT;
+#if !CONFIG_SPE
+			/* stage 2 also burns OTP (save_repair_otp). A rejected gateway
+			 * call makes the FAIL verdict untrustworthy (wrong corner or stale
+			 * status), so downgrade it to no-verdict before it can write. */
+			if (s_ns_gateway_fault) {
+				res.stage = AP_STAGE_NO_VERDICT;
+			}
+#endif
 			res.combo_idx = (uint8_t)i;
 			res.rc = (uint8_t)rc;
 			res.mbist_mask = mb;
@@ -1510,6 +1632,15 @@ static ap_result_t ap_sweep(void)
 	}
 
 	res.repair_total = (uint16_t)repair_union_count();
+#if !CONFIG_SPE
+	/* A gateway rejection during a later combo (EMA re-program / clock setup)
+	 * also invalidates the verdict even if every fire_one() looked clean. */
+	if (s_ns_gateway_fault) {
+		ATP_LOG("AP MBIST: Secure gateway rejected a register access, no verdict");
+		res.stage = AP_STAGE_NO_VERDICT;
+		return res;
+	}
+#endif
 	if (s_repair_overflow || (res.repair_total > AP_OTP_REPAIR_LIMIT)) {
 		ATP_LOG("repair overflow: total=%u limit=%u",
 			(unsigned)res.repair_total, (unsigned)AP_OTP_REPAIR_LIMIT);
@@ -1560,15 +1691,81 @@ const uint8_t *ap_mbist_selftest_blob(void)
  * with data (bk_otp_apb_update() itself checks the first word), so the partial
  * case finishes the lock instead of re-running a sweep whose result could never
  * be burned. Two words are read per boot, then the answer is cached. */
-#define AP_OTP_ITEM_LAST_WORD (AP_OTP_ITEM_FIRST_WORD + AP_OTP_ITEM_WORDS - 1U)
+
+/* OTP_M55SUB_MEMCHECK access. The Secure CP drives the OTP driver directly;
+ * the TF-M Non-Secure CP reaches the same item through the OTP NSC gateways
+ * (CONFIG_TFM_OTP_NSC). The word permission helper stays item-relative so the
+ * NS side never passes an absolute OTP location. */
+#if CONFIG_SPE
+static otp_privilege_t ap_otp_word_permission(uint32_t word_index)
+{
+	return bk_otp_apb_read_permission_by_location(AP_OTP_ITEM_FIRST_WORD + word_index);
+}
+
+static bk_err_t ap_otp_write_permission(otp_privilege_t permission)
+{
+	return bk_otp_apb_write_permission(OTP_M55SUB_MEMCHECK, permission);
+}
+
+static bk_err_t ap_otp_read(uint8_t *buf, uint32_t size)
+{
+	return bk_otp_apb_read(OTP_M55SUB_MEMCHECK, buf, size);
+}
+
+static bk_err_t ap_otp_update(const uint8_t *buf, uint32_t size)
+{
+	return bk_otp_apb_update(OTP_M55SUB_MEMCHECK, (uint8_t *)(uintptr_t)buf, size);
+}
+#else
+static otp_privilege_t ap_otp_word_permission(uint32_t word_index)
+{
+	uint32_t permission = 0U;
+	bk_err_t rc;
+
+	rc = bk_otp_read_word_permission_nsc(OTP_NSC_MAP_APB,
+					     (uint32_t)OTP_M55SUB_MEMCHECK,
+					     word_index, &permission);
+	/* An NSC failure must not look like a locked item: OTP_NO_ACCESS is a
+	 * known permission and would silently skip the sweep. 0xFF is rejected by
+	 * otp_permission_known() so the boot retries and the result line reports it. */
+	return (rc == BK_OK) ? (otp_privilege_t)permission : (otp_privilege_t)0xFFU;
+}
+
+static bk_err_t ap_otp_write_permission(otp_privilege_t permission)
+{
+	return bk_otp_write_permission_nsc(OTP_NSC_MAP_APB,
+					   (uint32_t)OTP_M55SUB_MEMCHECK,
+					   (uint32_t)permission);
+}
+
+static bk_err_t ap_otp_read(uint8_t *buf, uint32_t size)
+{
+	return bk_otp_read_nsc(OTP_NSC_MAP_APB, (uint32_t)OTP_M55SUB_MEMCHECK,
+			       buf, size);
+}
+
+static bk_err_t ap_otp_update(const uint8_t *buf, uint32_t size)
+{
+	return bk_otp_update_nsc(OTP_NSC_MAP_APB, (uint32_t)OTP_M55SUB_MEMCHECK,
+				 buf, size);
+}
+#endif
 
 static int memchk_lock_all(void)
 {
 #if CONFIG_AP_MBIST_SELFTEST
 	return 0;
 #else
-	if (bk_otp_apb_write_permission(OTP_M55SUB_MEMCHECK, OTP_READ_ONLY) != BK_OK) {
+	if (ap_otp_write_permission(OTP_READ_ONLY) != BK_OK) {
 		ATP_LOG("lock OTP_M55SUB_MEMCHECK read-only failed");
+		return -1;
+	}
+	/* Read back the first and last lock words: the last word is the one-shot
+	 * completion marker, and a lock that reported success but did not take must
+	 * not be trusted. A failed read-back leaves the item retryable. */
+	if (((uint32_t)ap_otp_word_permission(0U) != (uint32_t)OTP_READ_ONLY) ||
+	    ((uint32_t)ap_otp_word_permission(AP_OTP_ITEM_WORDS - 1U) != (uint32_t)OTP_READ_ONLY)) {
+		ATP_LOG("lock OTP_M55SUB_MEMCHECK verify failed, item stays retryable");
 		return -1;
 	}
 	return 0;
@@ -1599,7 +1796,7 @@ static int memchk_lock_scan(bool *locked)
 	}
 
 	last_permission = (uint32_t)
-		bk_otp_apb_read_permission_by_location(AP_OTP_ITEM_LAST_WORD);
+		ap_otp_word_permission(AP_OTP_ITEM_WORDS - 1U);
 	if (!otp_permission_known(last_permission)) {
 		/* OTP access error: lock nothing, retry on the next boot. */
 		ATP_LOG("MEMCHK lock read failed, skip test");
@@ -1608,7 +1805,7 @@ static int memchk_lock_scan(bool *locked)
 
 	if (last_permission == (uint32_t)OTP_READ_WRITE) {
 		first_permission = (uint32_t)
-			bk_otp_apb_read_permission_by_location(AP_OTP_ITEM_FIRST_WORD);
+			ap_otp_word_permission(0U);
 		if (!otp_permission_known(first_permission)) {
 			ATP_LOG("MEMCHK lock read failed, skip test");
 			return -1;
@@ -1618,7 +1815,10 @@ static int memchk_lock_scan(bool *locked)
 		}
 		/* Interrupted lock: finish it, the data write is already impossible. */
 		if (memchk_lock_all() != 0) {
+			/* The read-back verify failed, so the item is neither fully
+			 * locked nor writable: do not treat it as complete (0 rows). */
 			ATP_LOG("MEMCHK partial lock: re-lock failed, skip test");
+			return -1;
 		}
 	}
 
@@ -1636,7 +1836,7 @@ static uint32_t repair_otp_count(void)
 	uint8_t buf[AP_OTP_ITEM_SIZE];
 	uint32_t count = 0U;
 
-	if (bk_otp_apb_read(OTP_M55SUB_MEMCHECK, buf, sizeof(buf)) != BK_OK) {
+	if (ap_otp_read(buf, sizeof(buf)) != BK_OK) {
 		return 0U;
 	}
 	for (uint32_t off = 0U; off < sizeof(buf); off += 4U) {
@@ -1785,7 +1985,7 @@ static int save_repair_otp(void)
 #endif
 
 	if (need_write) {
-		if (bk_otp_apb_update(OTP_M55SUB_MEMCHECK, want, sizeof(want)) != BK_OK) {
+		if (ap_otp_update(want, sizeof(want)) != BK_OK) {
 			ATP_LOG("write OTP_M55SUB_MEMCHECK failed existing=%u new=%u",
 				(unsigned)existing_used, (unsigned)added);
 			return -1;
@@ -1794,7 +1994,7 @@ static int save_repair_otp(void)
 		/* Verify before locking: a brown-out during the burn can leave a
 		 * word partially programmed even though the driver reported success. */
 		memset(verify, 0, sizeof(verify));
-		if (bk_otp_apb_read(OTP_M55SUB_MEMCHECK, verify, sizeof(verify)) != BK_OK) {
+		if (ap_otp_read(verify, sizeof(verify)) != BK_OK) {
 			ATP_LOG("verify read OTP_M55SUB_MEMCHECK failed");
 			return -1;
 		}
@@ -1867,8 +2067,7 @@ static int load_existing_repair(void)
 #if CONFIG_AP_MBIST_SELFTEST
 	return 0;
 #else
-	if (bk_otp_apb_read(OTP_M55SUB_MEMCHECK, s_existing_otp,
-			    sizeof(s_existing_otp)) != BK_OK) {
+	if (ap_otp_read(s_existing_otp, sizeof(s_existing_otp)) != BK_OK) {
 		ATP_LOG("read OTP_M55SUB_MEMCHECK failed");
 		return -1;
 	}
@@ -2067,6 +2266,59 @@ static int ap_mbist_prepare(void)
 	return 0;
 }
 
+#if !CONFIG_SPE && CONFIG_AP_MBIST_ENABLE && CONFIG_AP_MBIST_DEBUG
+/* One-shot negative self-test for the NSC gateways. It only needs the debug
+ * switch: an out-of-range index (or, after the range check, a Secure pointer)
+ * must be rejected with the documented error before the sweep can burn OTP.
+ * Any unexpected result skips the sweep so a broken boundary cannot program
+ * OTP_M55SUB_MEMCHECK. */
+static int ap_mbist_nsc_selftest(void)
+{
+	uint32_t value = 0U;
+	uint32_t permission = 0U;
+	int rc = 0;
+
+	/* Failure lines use BK_LOGE: ATP_LOG is compiled out when
+	 * CONFIG_RELEASE_VERSION is set, and a silently skipped sweep would hide
+	 * exactly the boundary failure this probe exists to catch. */
+	if (psa_ap_mchk_read(0x100U, &value) != BK_ERR_PARAM) {
+		BK_LOGE("ap_mbist", "nsc selftest FAIL: mchk read index accepted\r\n");
+		rc = -1;
+	}
+	/* Index 3 is a status register; only the control register may be written. */
+	if (psa_ap_mchk_write(0x03U, 0U) != BK_ERR_PARAM) {
+		BK_LOGE("ap_mbist", "nsc selftest FAIL: mchk write index accepted\r\n");
+		rc = -1;
+	}
+	if (psa_ap_syscfg_read(0x09U, &value) != BK_ERR_PARAM) {
+		BK_LOGE("ap_mbist", "nsc selftest FAIL: syscfg read index accepted\r\n");
+		rc = -1;
+	}
+	/* Index 3 is read-only, so the write whitelist must reject it. */
+	if (psa_ap_syscfg_write(0x03U, 0U) != BK_ERR_PARAM) {
+		BK_LOGE("ap_mbist", "nsc selftest FAIL: syscfg write index accepted\r\n");
+		rc = -1;
+	}
+	if (bk_otp_read_word_permission_nsc(OTP_NSC_MAP_APB, 0xFFFFU, 0U,
+					    &permission) != BK_ERR_OTP_INDEX_WRONG) {
+		BK_LOGE("ap_mbist", "nsc selftest FAIL: otp item accepted\r\n");
+		rc = -1;
+	}
+	/* 0x48010008 is the Secure alias of the AP MEM_CHECK control register
+	 * (index 0x02). If the gateway ever lost its range check, it would write
+	 * the register value it just read back to that same register, so the probe
+	 * cannot damage Secure SRAM even when the boundary is broken. */
+	if (psa_ap_mchk_read(0x02U, (uint32_t *)(uintptr_t)0x48010008U) != BK_ERR_PARAM) {
+		BK_LOGE("ap_mbist", "nsc selftest FAIL: Secure pointer accepted\r\n");
+		rc = -1;
+	}
+	if (rc == 0) {
+		ATP_LOG("nsc selftest PASS");
+	}
+	return rc;
+}
+#endif
+
 /* Run the one-shot test when the MEMCHK item is still fully read-write. Called
  * from driver_init() before the shared PSRAM controller is initialized, so the
  * sweep and the OTP merge finish before any PSRAM access and before the CP
@@ -2098,6 +2350,13 @@ int ap_mbist_autostart(void)
 	}
 #endif
 
+#if !CONFIG_SPE && CONFIG_AP_MBIST_ENABLE && CONFIG_AP_MBIST_DEBUG
+	if (ap_mbist_nsc_selftest() != 0) {
+		/* The TrustZone boundary did not behave as documented: do not let the
+		 * sweep run and program OTP from an unverified gateway. */
+		return 0;
+	}
+#endif
 	prepare_ret = ap_mbist_prepare();
 	if (prepare_ret != 0) {
 		if (prepare_ret < 0) {
