@@ -1535,7 +1535,9 @@ BaseType_t xPortStartScheduler( void )
         multicore_launch_core2(prvDisableInterruptsAndPortStartSchedulerOnCore);
     #endif
 
+#if !CONFIG_CPU_HOTPLUG_BOOT_OFFLINE
 	for(volatile uint32_t i = 0; i < 1000000; i++);	//avoid CORE-1/2 doesn't startup end, but system starts schedule.
+#endif
     xPortStartSchedulerOnCore();
 
     /* Should not get here! */
