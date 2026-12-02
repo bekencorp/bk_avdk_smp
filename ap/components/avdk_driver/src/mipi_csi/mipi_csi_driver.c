@@ -22,9 +22,9 @@
 
 #define CSI_PHY_CTL01_OFFSET                0x0c
 #define CSI_PHY_CTL23_OFFSET                0x10
-#define CSI_PHY_CTL1_DATA_LANE1_HSRX_VOFFCAL_EN (1U << 14)
+/* CSI_CTL01[31:16] is csi_ctl1, so csi_ctl1[14] maps to bit 30 of the 32-bit register. */
+#define CSI_PHY_CTL1_DATA_LANE1_HSRX_VOFFCAL_EN (1U << (16 + 14))
 #define CSI_PHY_CTL2_DATA_LANE0_HSRX_VOFFCAL_EN (1U << 5)
-#define CSI_PHY_CTL3_CLK_HSRX_VOFFCAL_EN   (1U << (16 + 5))
 
 #define MIPI_CSI_DEFAULT_LANES  2
 
@@ -68,11 +68,10 @@ bk_err_t bk_mipi_csi_controller_init_vc(uint16_t width, uint16_t height, uint8_t
     REG_WRITE(BASEADDR_CSI_PHY + CSI_PHY_CTL01_OFFSET,
               phy_ctl | CSI_PHY_CTL1_DATA_LANE1_HSRX_VOFFCAL_EN);
 
-    /* Enable HS-RX DC-offset auto-calibration on clock lane and data lane 0. */
+    /* Enable HS-RX DC-offset auto-calibration on data lane 0. */
     phy_ctl = REG_READ(BASEADDR_CSI_PHY + CSI_PHY_CTL23_OFFSET);
     REG_WRITE(BASEADDR_CSI_PHY + CSI_PHY_CTL23_OFFSET,
-              phy_ctl | CSI_PHY_CTL3_CLK_HSRX_VOFFCAL_EN |
-              CSI_PHY_CTL2_DATA_LANE0_HSRX_VOFFCAL_EN);
+              phy_ctl | CSI_PHY_CTL2_DATA_LANE0_HSRX_VOFFCAL_EN);
 
     *((volatile unsigned int *)(BASEADDR_CSI + 0x00000040)) = 0xffffffff;
     *((volatile unsigned int *)(BASEADDR_CSI + 0x00000044)) = 0xffffffff;
