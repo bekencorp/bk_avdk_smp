@@ -225,6 +225,9 @@ struct dns_table_entry {
   u8_t  server_idx;
   u8_t  tmr;
   u8_t  retries;
+#if BK_DNS
+  u8_t  server_tries;
+#endif
   u8_t  seqno;
 #if ((LWIP_DNS_SECURE & LWIP_DNS_SECURE_RAND_SRC_PORT) != 0)
   u8_t pcb_idx;
@@ -1046,7 +1049,7 @@ dns_pick_start_server_idx(u8_t dns_addrtype)
   return start;
 }
 
-/** Next non-empty DNS server after @p cur (wrap). Returns @p cur if none. */
+/** Next non-empty DNS server with a different address than @p cur (wrap). Returns @p cur if none. */
 static u8_t
 dns_next_nonempty_server_idx(u8_t cur)
 {
@@ -1054,11 +1057,26 @@ dns_next_nonempty_server_idx(u8_t cur)
 
   for (i = 1; i < DNS_MAX_SERVERS; i++) {
     idx = (u8_t)((cur + i) % DNS_MAX_SERVERS);
-    if (!ip_addr_isany_val(dns_servers[idx])) {
+    if (!ip_addr_isany_val(dns_servers[idx]) &&
+        !ip_addr_cmp(&dns_servers[idx], &dns_servers[cur])) {
       return idx;
     }
   }
   return cur;
+}
+
+/** Number of configured (non-empty) DNS server slots. */
+static u8_t
+dns_nonempty_server_count(void)
+{
+  u8_t i, n = 0;
+
+  for (i = 0; i < DNS_MAX_SERVERS; i++) {
+    if (!ip_addr_isany_val(dns_servers[i])) {
+      n++;
+    }
+  }
+  return n;
 }
 #endif /* BK_DNS */
 
@@ -1072,7 +1090,8 @@ dns_backupserver_available(struct dns_table_entry *pentry)
 
   if (pentry) {
 #if BK_DNS
-    ret = (dns_next_nonempty_server_idx(pentry->server_idx) != pentry->server_idx) ? 1 : 0;
+    ret = ((pentry->server_tries < dns_nonempty_server_count()) &&
+           (dns_next_nonempty_server_idx(pentry->server_idx) != pentry->server_idx)) ? 1 : 0;
 #else
     if ((pentry->server_idx + 1 < DNS_MAX_SERVERS) && !ip_addr_isany_val(dns_servers[pentry->server_idx + 1])) {
       ret = 1;
@@ -1111,6 +1130,7 @@ dns_check_entry(u8_t i)
 #else
       entry->server_idx = dns_pick_start_server_idx(0);
 #endif
+      entry->server_tries = 1;
 #else
       entry->server_idx = 0;
 #endif
@@ -1134,6 +1154,7 @@ dns_check_entry(u8_t i)
             /* change of server */
 #if BK_DNS
             entry->server_idx = dns_next_nonempty_server_idx(entry->server_idx);
+            entry->server_tries++;
 #else
             entry->server_idx++;
 #endif
