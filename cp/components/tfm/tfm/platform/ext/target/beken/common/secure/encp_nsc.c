@@ -72,11 +72,6 @@ __tz_c_veneer int psa_encp_resume(void)
 {
 	dubhe_driver_lv_resume(ENCP_TE200_BASE);
 
-	/* The OTP secure-range protection is a TrustEngine register setting and was
-	 * cleared with the domain, so it has to be re-asserted here. Plain register
-	 * access needs no OTP power-up handshake. */
-	(void)otp_secure_range_enable();
-
 	s_encp_quiesced = 0U;
 	return 0;
 }
