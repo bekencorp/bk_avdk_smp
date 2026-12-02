@@ -63,8 +63,11 @@ bk7259_chip_model_e aon_pmu_hal_get_chip_model(void)
  * Read the DPLL unlock latches from R7D (dpll_unlockL bit 22, dpll_unlockH
  * bit 23). Either out-pointer may be NULL. Returns the logical OR of the
  * two latch values (1 = currently out-of-lock, 0 = locked).
+ *
+ * Must live in IRAM: it is called from sys_hal_adjust_dpll(), whose IRQ fires
+ * exactly when the DPLL (and therefore the flash clock) is unstable.
  */
-uint32_t aon_pmu_hal_get_dpll_unlock(uint32_t *unlockL, uint32_t *unlockH)
+__IRAM_SEC uint32_t aon_pmu_hal_get_dpll_unlock(uint32_t *unlockL, uint32_t *unlockH)
 {
 	uint32_t dpll_unlock_l = aon_pmu_ll_get_r7d_dpll_unlock_l();
 	uint32_t dpll_unlock_h = aon_pmu_ll_get_r7d_dpll_unlock_h();

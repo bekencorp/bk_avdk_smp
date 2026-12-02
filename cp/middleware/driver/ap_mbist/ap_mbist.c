@@ -73,6 +73,7 @@
 #if !CONFIG_SPE
 #include "tfm_ap_mbist_nsc.h"
 #include "tfm_otp_nsc.h"
+#include "tfm_ap_boot_nsc.h"
 #if CONFIG_AP_MBIST_ENABLE && !CONFIG_TFM_OTP_NSC
 #error "AP MBIST on a Non-Secure CP needs CONFIG_TFM_OTP_NSC for the OTP repair path"
 #endif
@@ -665,6 +666,14 @@ static void ap_power_off(void)
 	bk_delay_us(10);
 	sys_ll_set_ana_reg9_pwd_hsldo(1);
 	sys_ll_set_ana_reg10_spi_latch1v(0);
+#if CONFIG_TFM_AP_BOOT_NSC
+	/* The AP-side PPHS was reset with the domain. Clear the Secure world's
+	 * "AP SYS is Non-Secure" latch now that the domain is actually down so
+	 * the teardown power-on opens the window through the Secure alias. */
+	if (psa_ap_secure_sys_close() != 0) {
+		BK_LOGE("ap_mbist", "ap secure sys close failed\r\n");
+	}
+#endif
 }
 
 /* Common teardown: stop the MCHK engine, restore the CP/shared configuration
