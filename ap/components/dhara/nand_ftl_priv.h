@@ -40,6 +40,18 @@ extern "C" {
 #define NAND_FTL_SECTOR_SIZE      512U
 #define NAND_FTL_SECTORS_PER_PAGE (NAND_FTL_PAGE_SIZE / NAND_FTL_SECTOR_SIZE) /* 4 */
 
+/* Number of Dhara metadata read cache entries. Every trace_path lookup reads
+ * several metadata pages, and those pages stay unchanged until they are
+ * reprogrammed or erased, so a hit saves a full 13h page read. */
+#define NAND_FTL_META_CACHE_ENTRIES 16
+
+struct nand_ftl_meta_cache_entry {
+	uint32_t page;    /* logical page number (metadata page) */
+	uint32_t offset;  /* in-page offset */
+	bool     valid;
+	uint8_t  data[DHARA_META_SIZE];
+};
+
 /* Per-QSPI-id FTL instance. dhara_nand is embedded so the global
  * dhara_nand_* callbacks can recover the context via container_of(). */
 struct nand_ftl_ctx {
@@ -51,7 +63,12 @@ struct nand_ftl_ctx {
 	uint8_t          *rmw_buf;     /* read-modify-write page for 512B sectors */
 	uint8_t          *copy_buf;    /* dhara_nand_copy scratch page */
 	uint8_t          *bad_bitmap;  /* runtime bad-block cache, 1 bit/block */
+	uint8_t          *good_bitmap; /* runtime good-block cache, 1 bit/block */
 	uint32_t          bad_bitmap_bytes;
+	/* Dhara metadata read cache, avoids repeated full-page reads in trace_path.
+	 * Allocated by bk_nand_ftl_init() so an unmounted FTL costs no .bss. */
+	struct nand_ftl_meta_cache_entry *meta_cache;
+	uint32_t          meta_cache_next;
 	beken_mutex_t     lock;
 	bool              inited;
 };
@@ -84,6 +101,24 @@ static inline bool nand_ftl_bad_get(const struct nand_ftl_ctx *c, uint32_t b)
 static inline void nand_ftl_bad_set(struct nand_ftl_ctx *c, uint32_t b)
 {
 	c->bad_bitmap[b >> 3] |= (1U << (b & 0x7U));
+}
+
+/* Cache known-good blocks too: reading the bad-block markers costs two full
+ * 13h page loads, and Dhara asks on every block boundary and GC pass, so not
+ * caching the negative result pays that cost again and again. */
+static inline bool nand_ftl_good_get(const struct nand_ftl_ctx *c, uint32_t b)
+{
+	return (c->good_bitmap[b >> 3] & (1U << (b & 0x7U))) != 0;
+}
+
+static inline void nand_ftl_good_set(struct nand_ftl_ctx *c, uint32_t b)
+{
+	c->good_bitmap[b >> 3] |= (1U << (b & 0x7U));
+}
+
+static inline void nand_ftl_good_clear(struct nand_ftl_ctx *c, uint32_t b)
+{
+	c->good_bitmap[b >> 3] &= (uint8_t)~(1U << (b & 0x7U));
 }
 
 /* Defined in nand_ftl.c, used by the dhara glue for context lookup by id. */

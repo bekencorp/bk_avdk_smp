@@ -67,6 +67,8 @@ static void nand_ftl_free_bufs(struct nand_ftl_ctx *c)
 	if (c->rmw_buf) { os_free(c->rmw_buf); c->rmw_buf = NULL; }
 	if (c->copy_buf) { os_free(c->copy_buf); c->copy_buf = NULL; }
 	if (c->bad_bitmap) { os_free(c->bad_bitmap); c->bad_bitmap = NULL; }
+	if (c->good_bitmap) { os_free(c->good_bitmap); c->good_bitmap = NULL; }
+	if (c->meta_cache) { os_free(c->meta_cache); c->meta_cache = NULL; }
 }
 
 bk_err_t bk_nand_ftl_init(qspi_id_t id)
@@ -117,7 +119,11 @@ bk_err_t bk_nand_ftl_init(qspi_id_t id)
 	c->rmw_buf = (uint8_t *)os_malloc(NAND_FTL_PAGE_SIZE);
 	c->copy_buf = (uint8_t *)os_malloc(NAND_FTL_PAGE_SIZE);
 	c->bad_bitmap = (uint8_t *)os_zalloc(c->bad_bitmap_bytes);
-	if (!c->page_buf || !c->rmw_buf || !c->copy_buf || !c->bad_bitmap) {
+	c->good_bitmap = (uint8_t *)os_zalloc(c->bad_bitmap_bytes);
+	c->meta_cache = (struct nand_ftl_meta_cache_entry *)
+		os_zalloc(sizeof(*c->meta_cache) * NAND_FTL_META_CACHE_ENTRIES);
+	if (!c->page_buf || !c->rmw_buf || !c->copy_buf || !c->bad_bitmap ||
+	    !c->good_bitmap || !c->meta_cache) {
 		nand_ftl_free_bufs(c);
 		return BK_ERR_NO_MEM;
 	}
@@ -126,6 +132,8 @@ bk_err_t bk_nand_ftl_init(qspi_id_t id)
 		nand_ftl_free_bufs(c);
 		return BK_FAIL;
 	}
+
+	c->meta_cache_next = 0;
 
 	dhara_map_init(&c->map, &c->nand, c->page_buf, (uint8_t)CONFIG_NAND_FTL_GC_RATIO);
 
@@ -192,13 +200,21 @@ bk_err_t bk_nand_ftl_read(qspi_id_t id, uint32_t sector, uint8_t *buf, uint32_t 
 		}
 
 		dhara_error_t err = DHARA_E_NONE;
-		if (dhara_map_read(&c->map, dpage, c->rmw_buf, &err) < 0) {
+		/* A full page into a 4-byte aligned caller buffer skips the extra 2KB copy.
+		 * qspi_ll_io_read() moves FIFO data 32 bits at a time, so an unaligned
+		 * destination must go through the internal buffer. */
+		bool full = (sub == 0) && (nsub == NAND_FTL_SECTORS_PER_PAGE);
+		uint8_t *dst = (full && (((uintptr_t)buf & 3u) == 0u)) ? buf : c->rmw_buf;
+
+		if (dhara_map_read(&c->map, dpage, dst, &err) < 0) {
 			FTL_LOGE("read dpage %u failed (%s)\r\n", dpage, dhara_strerror(err));
 			status = BK_FAIL;
 			break;
 		}
 
-		os_memcpy(buf, c->rmw_buf + sub * NAND_FTL_SECTOR_SIZE, nsub * NAND_FTL_SECTOR_SIZE);
+		if (dst != buf) {
+			os_memcpy(buf, dst + sub * NAND_FTL_SECTOR_SIZE, nsub * NAND_FTL_SECTOR_SIZE);
+		}
 
 		buf += nsub * NAND_FTL_SECTOR_SIZE;
 		sector += nsub;
@@ -229,20 +245,25 @@ bk_err_t bk_nand_ftl_write(qspi_id_t id, uint32_t sector, const uint8_t *buf, ui
 		}
 
 		dhara_error_t err = DHARA_E_NONE;
+		const uint8_t *src;
 
-		/* Only read-modify-write when the write does not cover the whole
-		 * page; a full-page write overwrites every byte anyway. */
-		if (nsub != NAND_FTL_SECTORS_PER_PAGE) {
+		/* A full-page write hands the caller buffer straight to Dhara (the journal
+		 * programs it immediately and does not keep the pointer), skipping the 2KB
+		 * copy; a partial page still needs the read-modify-write of the old page. */
+		if ((sub == 0) && (nsub == NAND_FTL_SECTORS_PER_PAGE)) {
+			src = buf;
+		} else {
 			if (dhara_map_read(&c->map, dpage, c->rmw_buf, &err) < 0) {
 				FTL_LOGE("rmw read dpage %u failed (%s)\r\n", dpage, dhara_strerror(err));
 				status = BK_FAIL;
 				break;
 			}
+			os_memcpy(c->rmw_buf + sub * NAND_FTL_SECTOR_SIZE, buf,
+				  nsub * NAND_FTL_SECTOR_SIZE);
+			src = c->rmw_buf;
 		}
 
-		os_memcpy(c->rmw_buf + sub * NAND_FTL_SECTOR_SIZE, buf, nsub * NAND_FTL_SECTOR_SIZE);
-
-		if (dhara_map_write(&c->map, dpage, c->rmw_buf, &err) < 0) {
+		if (dhara_map_write(&c->map, dpage, src, &err) < 0) {
 			FTL_LOGE("write dpage %u failed (%s)\r\n", dpage, dhara_strerror(err));
 			status = BK_FAIL;
 			break;
@@ -284,6 +305,15 @@ bk_err_t bk_nand_ftl_format(qspi_id_t id)
 	}
 
 	rtos_lock_recursive_mutex(&c->lock);
+
+	/* Reset the caches that are derived from the map: a logical format writes a
+	 * fresh checkpoint, so a metadata page or a "known good" hint from the
+	 * pre-format filesystem must not survive it. Keeping the reset here avoids
+	 * relying on Dhara erasing a block before its metadata is first read. */
+	os_memset(c->good_bitmap, 0, c->bad_bitmap_bytes);
+	os_memset(c->meta_cache, 0, sizeof(*c->meta_cache) * NAND_FTL_META_CACHE_ENTRIES);
+	c->meta_cache_next = 0;
+
 	dhara_map_clear(&c->map);
 	dhara_error_t err = DHARA_E_NONE;
 	int ret = dhara_map_sync(&c->map, &err);
@@ -311,6 +341,7 @@ bk_err_t bk_nand_ftl_inject_bad(qspi_id_t id, uint32_t block)
 	/* Destructive test hook: retire a physical block so Dhara must relocate
 	 * around it on the next erase/prog. */
 	nand_ftl_bad_set(c, block);
+	nand_ftl_good_clear(c, block);
 	(void)bk_qspi_flash_nand_mark_bad(c->id, nand_ftl_phys_block(c, block));
 	rtos_unlock_recursive_mutex(&c->lock);
 
