@@ -18,7 +18,8 @@
 
 OUTPUT_FORMAT("elf32-littlearm", "elf32-bigarm", "elf32-littlearm")
 
-__MSP_STACK_SIZE = (4 << 10);
+#define __MSP_STACK_SIZE_BYTES (4 << 10)
+__MSP_STACK_SIZE = __MSP_STACK_SIZE_BYTES;
 #if (CONFIG_SPE)
 #if (CONFIG_SOC_SMP)
 __MIN_HEAP_SIZE  = (64 << 10);  /* SMP: two cores use more RAM for stacks */
@@ -103,6 +104,50 @@ MEMORY
 #endif
 #endif
 }
+
+/* Dedicated AP MBIST/MCHECK stub window: fixed physical address 0x2805_C000
+ * (4 KB), right below the CP stacks and outside the heap. Expressing it
+ * through __CP_APP_RAM_OFFSET keeps the same physical location in every
+ * build: 0x2C05_C000 for a Secure CP (SPE=1) and 0x3C05_C000 for the
+ * Non-Secure TF-M CP (SPE=0). The ft_test stub payloads are linked for the
+ * 0x2C05_C000 CPU alias, so the physical address must not move. */
+/* The fixed 4 KB window is only usable when it also fits below the CP stacks
+ * that sit at the top of RAM: 0x2805C000 + 4 KB + CP stacks (2 x 4 KB for SMP,
+ * 4 KB otherwise). Smaller CP RAM layouts (for example test/platform with
+ * 0x4F000, or app_ab with 0x5E800) must not reserve it; the weak
+ * __ap_mbist_stub_start reference then resolves to 0 and the driver skips the
+ * sweep at run time. */
+#if (CONFIG_SOC_SMP)
+#define __CP_STACK_TOTAL_SIZE (__MSP_STACK_SIZE_BYTES * 2)
+#else
+#define __CP_STACK_TOTAL_SIZE __MSP_STACK_SIZE_BYTES
+#endif
+
+#if CONFIG_AP_MBIST_ENABLE && \
+    ((CONFIG_CP_RAM_ADDR + CONFIG_CP_RAM_SIZE) >= (0x2805C000 + 0x1000 + __CP_STACK_TOTAL_SIZE))
+#define __AP_MBIST_STUB_RESERVED 1
+#else
+#define __AP_MBIST_STUB_RESERVED 0
+#endif
+
+#if __AP_MBIST_STUB_RESERVED
+__AP_MBIST_STUB_SIZE = 0x1000;
+/* Use preprocessor constants here, not linker symbols: a symbol in the .heap
+ * size expression makes ld evaluate _heap_start as section-relative and the
+ * whole RAM region ends up in .heap. */
+#if CONFIG_SRAM_DIRECT_ADDR
+#define __AP_MBIST_STUB_ALIAS (0x04000000 + __CP_APP_NS_ADDR_OFFSET)
+#else
+#define __AP_MBIST_STUB_ALIAS (0x0 + __CP_APP_NS_ADDR_OFFSET)
+#endif
+#define __AP_MBIST_STUB_ADDR (0x2805C000 + __AP_MBIST_STUB_ALIAS)
+/* Space kept below the end of CP RAM for the stub window and the CP stacks. */
+#define __CP_HEAP_TAIL_SIZE ((CONFIG_CP_RAM_ADDR + CONFIG_CP_RAM_SIZE) - 0x2805C000)
+#else
+__AP_MBIST_STUB_SIZE = 0x0;
+/* Without the stub window only the CP stacks are kept below the RAM end. */
+#define __CP_HEAP_TAIL_SIZE __CP_STACK_TOTAL_SIZE
+#endif
 
 #if (CONFIG_SOC_SMP)
 ENTRY(Reset_Handler_Core0)
@@ -446,10 +491,26 @@ SECTIONS
     {
         . = ALIGN(8);
         _heap_start = .;
-        . = . + (ORIGIN(RAM) + LENGTH(RAM) - _msp_total_size - _heap_start - 8); /* 16 bytes for boundary protection */
+        /* The heap ends below the stub window (when present) or below the CP
+         * stacks. The tail is a preprocessor constant so _heap_start stays
+         * absolute in this expression. */
+        . = . + (ORIGIN(RAM) + LENGTH(RAM) - __CP_HEAP_TAIL_SIZE - _heap_start - 8); /* 8 bytes for boundary protection */
         . = ALIGN(8);
         _heap_end = .;
     } > RAM
+
+#if __AP_MBIST_STUB_RESERVED
+    /* AP MBIST/MCHECK stub window: fixed physical 0x2805C000 (4 KB), right
+     * below the CP stacks and outside the heap (NOLOAD). The ft_test stub
+     * payloads are linked for the 0x2C05C000 CPU alias. */
+    .ap_mbist_stub (__AP_MBIST_STUB_ADDR) (NOLOAD) :
+    {
+        . = ALIGN(1024);
+        __ap_mbist_stub_start = .;
+        . = . + __AP_MBIST_STUB_SIZE;
+        __ap_mbist_stub_end = .;
+    } > RAM
+#endif
 
 #if (CONFIG_SOC_SMP)
     .stack_core1 (ORIGIN(RAM) + LENGTH(RAM) - __MSP_STACK_SIZE * 2) (COPY) :
@@ -538,6 +599,11 @@ SECTIONS
     ASSERT((s_rom_end < ORIGIN(FLASH) + LENGTH(FLASH)), "ROM overflow!!!")
     ASSERT(((ORIGIN(RAM) + LENGTH(RAM)) > (_heap_start + __MSP_STACK_SIZE + 8)), "Stack overflowed with bss")
     ASSERT(((_heap_end - _heap_start) >= __MIN_HEAP_SIZE), "Heap smaller than minimize size!!!")
+#if __AP_MBIST_STUB_RESERVED
+    ASSERT((__ap_mbist_stub_start == __AP_MBIST_STUB_ADDR), "AP MBIST stub window must stay at the fixed physical address 0x2805C000")
+    ASSERT((__ap_mbist_stub_end - __ap_mbist_stub_start) == 0x1000, "AP MBIST stub window size mismatch")
+    ASSERT((__ap_mbist_stub_end <= (ORIGIN(RAM) + LENGTH(RAM) - __CP_STACK_TOTAL_SIZE)), "AP MBIST stub window overlaps the CP stacks")
+#endif
     ASSERT((_shared_memory_end - _shared_memory_start) == 1024, ".shared_memory sections must be 1024 bytes!!!")
 #if (CONFIG_SOC_SMP)
     PROVIDE(_estack_cpu0 = _estack_core0);
