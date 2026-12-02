@@ -1,0 +1,58 @@
+#
+# Automatically generated project default config. You can update it with menuconfig [D] option.
+# This file contains only differences compared to board defconfig.
+#
+
+CONFIG_BLUETOOTH_AP=y
+CONFIG_AT=y
+CONFIG_DEFAULT_AT_PORT=5
+CONFIG_WIFI_AT_ENABLE=y
+CONFIG_MISC_AT_ENABLE=y
+CONFIG_AT_MAX_PORT_CNT=1
+CONFIG_GPIO_DUMP_MAP_DEV_DEBUG=y
+CONFIG_IPERF_TEST=y
+CONFIG_DEMOS_IPERF=y
+
+CONFIG_SDCARD=y
+CONFIG_FATFS=y
+CONFIG_FATFS_SDCARD=y
+CONFIG_VFS=y
+CONFIG_LITTLEFS=y
+# CONFIG_VFS_TEST is not set
+
+# dbg_probe: pre-landed but disabled by default. Enable in menuconfig and tune
+# ports/pins in ap/config/bk7259_ap/usr_dbg_probe_cfg.h when needed.
+CONFIG_DBG_PROBE=n
+CONFIG_SOC_SPI_UNIT_NUM=4
+CONFIG_SPI_MST_FLASH=n
+
+# Factory provisioning: the CP owns the external QSPI SPI-NAND (agent + FTL).
+# The AP no longer touches QSPI, FTL or the USB MSC LUN; it only boots so the
+# AP power domain (which hosts the QSPI controller) stays up. Its console is
+# muted from main() so boot logs cannot leak an "OK" token into the host's
+# handshake.
+# CONFIG_QSPI_TEST is not set
+# CONFIG_QSPI is not set
+# CONFIG_QSPI_NAND_FLASH is not set
+# CONFIG_DHARA_FTL is not set
+# CONFIG_NAND_HOST_AGENT is not set
+# CONFIG_USB is not set
+# CONFIG_USB_DEVICE is not set
+# CONFIG_USBD_MSC is not set
+# CONFIG_USBD_MSC_STORAGE_QSPI_NAND is not set
+# Device-side FatFS on QSPI-0 stays off (the CP agent drives the raw FTL).
+# CONFIG_FATFS_QSPI_0_FLASH is not set
+
+CONFIG_SOFTAP_WPA3=y
+CONFIG_IPV6=y
+CONFIG_RIO=y
+CONFIG_PSA_MBEDTLS=y
+CONFIG_COREMQTT=y
+CONFIG_COREMQTT_TLS=y
+CONFIG_COREMQTT_THREAD_STACK_SIZE=6144
+CONFIG_COREMQTT_NETWORK_BUFFER_SIZE=1024
+CONFIG_COREMQTT_MAX_INFLIGHT=5
+# CONFIG_PAHO_MQTT is not set
+CONFIG_FLASH_BYPASS=y
+CONFIG_FLASH_BYPASS_OTP_OPERATION=y
+CONFIG_FLASH_OTP_OPERATION=y

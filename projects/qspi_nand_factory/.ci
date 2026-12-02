@@ -1,0 +1,6 @@
+# The factory scripts check that the production image carries no factory
+# symbols, so build it first. make_factory_build.sh (not BK_CONFIG_FILE alone)
+# applies CONFIG_NAND_FACTORY_WIPE for the wipe variant and runs the guards.
+./dbuild.sh make bk7259 PROJECT=app
+./tools/factory_image/make_factory_build.sh factory
+./tools/factory_image/make_factory_build.sh factory_wipe

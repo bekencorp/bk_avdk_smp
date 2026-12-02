@@ -1,0 +1,54 @@
+#
+# Automatically generated project default config. You can update it with menuconfig [D] option.
+# This file contains only differences compared to board defconfig.
+#
+CONFIG_SOC_SMP=y
+CONFIG_CPU_ID_OFFSET=0
+CONFIG_SMP_CORE_CNT=2
+# CONFIG_FREERTOS_V10 is not set
+CONFIG_FREERTOS_SMP=y
+CONFIG_FREERTOS_ALLOW_OS_API_IN_IRQ_DISABLED=y
+CONFIG_SPINLOCK=y
+CONFIG_MAC802154_ENABLE=y
+CONFIG_MAC802154_TEST=y
+CONFIG_AT_CMD=y
+CONFIG_BTDM_CONTROLLER_ONLY=y
+
+CONFIG_TIMER_SUPPORT_ID_BITS=4095
+
+# dbg_probe: pre-landed but disabled by default (sources compile to no-op).
+CONFIG_DBG_PROBE=n
+CONFIG_WIFI_FAST_DHCP=y
+CONFIG_SOFTAP_WPA3=y
+CONFIG_WIFI_REGDOMAIN=y
+CONFIG_IPV6=y
+
+# Factory provisioning: the UART0 console is handed to the CP NAND agent
+# itself; nothing on the CP may write UART0 behind printf's back.
+# CONFIG_AT is not set
+# CONFIG_WIFI6_IP_DEBUG is not set
+CONFIG_FACTORY_NAND_AGENT=y
+
+# Factory provisioning: CP drives the external QSPI SPI-NAND through the AP
+# sources (compiled into the project component) plus the Dhara FTL.
+CONFIG_QSPI=y
+CONFIG_QSPI_LINE_MODE=4
+CONFIG_QSPI_NAND_FLASH=y
+# GD5F05M7UE/M7RE: 512Mbit (64MB), the only registered NAND part. Keep the
+# fallback size in sync with it, and refuse an unidentified part: the factory
+# image writes the whole device, so a guessed size/geometry is not acceptable.
+CONFIG_QSPI_NAND_FLASH_SIZE=0x4000000
+# CONFIG_QSPI_NAND_ALLOW_UNKNOWN is not set
+CONFIG_DHARA_FTL=y
+CONFIG_NAND_FTL_START_BLOCK=0
+CONFIG_NAND_FTL_BLOCK_COUNT=0
+CONFIG_NAND_FTL_GC_RATIO=8
+CONFIG_NAND_HOST_AGENT=y
+# The agent takes the UART0 RX interrupt over (bk_uart_take_rx_isr disables the
+# sw FIFO) and drains the hardware FIFO into its own 8 KiB ring, so RX DMA is
+# not used and must stay off (it would also allocate a 4 KiB kfifo per UART).
+#
+# Beken priorities are inverted (0 = highest); 7 = BEKEN_APPLICATION_PRIORITY is
+# enough because the ring absorbs bursts, so preemption only adds ACK latency
+# (see the NAND_HOST_AGENT_TASK_PRIORITY help).
+CONFIG_NAND_HOST_AGENT_TASK_PRIORITY=7
