@@ -10,6 +10,9 @@
 #include "hci_distinguish.h"
 #include "hal_hci_internal.h"
 #include "hci_parse.h"
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+#include "hal_hci_recovery.h"
+#endif
 
 #define LOG_TAG "hcidrv"
 #define LOG_LEVEL LOG_LEVEL_INFO
@@ -48,6 +51,34 @@ typedef struct
     uint8_t ret_status;
 } multi_ct_cmd_t;
 
+#define MULTI_CONTROLLER_CMD_QUEUE_SIZE 20
+#define SECONDARY_HCI_CMD_TIMEOUT_MS     3000
+
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+#define SECONDARY_HCI_STATUS_HARDWARE_FAILURE 0x03
+#define SECONDARY_HCI_DISCONNECT_TIMEOUT      0x08
+
+static int32_t hci_evt_secondary_report(uint8_t *data, uint32_t len);
+static void hal_hci_recovery_cmd_complete_locked(uint16_t opcode, uint8_t status);
+static void hal_hci_recovery_mark_pending_cmds(void);
+static void hal_hci_recovery_lock_pending_cmds(void);
+static void hal_hci_recovery_unlock_pending_cmds(void);
+static void hal_hci_recovery_report_link_cleanup(uint16_t handle, uint8_t link_type, uint16_t tx_pending);
+#endif
+
+static void notify_parse_packet_ready_ext_cb(void *input_data, uint16_t input_len);
+static void notify_encode_packet_ready_cb(void *data, uint16_t len);
+
+static const hci_parser_callbacks_t s_hci_parser_cb =
+{
+    .notify_parse_packet_ready_ext_cb = notify_parse_packet_ready_ext_cb,
+    .notify_encode_packet_ready_cb = notify_encode_packet_ready_cb,
+};
+
+static beken_semaphore_t s_secondary_cmd_sem = NULL;
+static volatile uint16_t s_secondary_sync_opcode;
+static volatile uint8_t s_secondary_sync_status;
+
 static const uint8_t s_controller_mode =
 #if CONFIG_BLUETOOTH_MULTI_CONTROLLER
 
@@ -70,10 +101,7 @@ static const uint8_t s_controller_mode =
 static bk_bluetooth_secondary_callback_t *s_secondary_cb;
 static beken_queue_t s_multi_controller_cmd_queue = NULL;
 static beken_mutex_t s_multi_controller_mutex = NULL;
-
-#if CONFIG_BLUETOOTH_HOST_ENABLE_H5
-    static beken_semaphore_t s_multi_controller_sem = NULL;
-#endif
+static beken_mutex_t s_secondary_tx_mutex = NULL;
 
 static uint8_t hal_hci_arb_cmd_dir(uint8_t current_controller_mode, uint16_t opcode)
 {
@@ -162,6 +190,11 @@ static ble_err_t hal_hci_driver_send_to_host_ext(uint8_t from, uint8_t *input_bu
         msg.ret_status |= status;
         msg.vote |= (1 << from);
 
+        // #region debug-point D:command-vote
+        LOGD("cmd vote op 0x%04x from %u vote 0x%02x status 0x%02x",
+             opcode, from, msg.vote, msg.ret_status);
+        // #endregion
+
         uint8_t all_vote_mask = 0;
 
         for (uint32_t i = MULTI_CONTROLLER_VOTE_START; i < MULTI_CONTROLLER_VOTE_END; i++)
@@ -223,7 +256,7 @@ static ble_err_t hci_to_secondary_controller(uint8_t *buf, uint16_t len)
             if (s_secondary_cb && s_secondary_cb->send)
             {
                 LOGV("dir send len %d", len);
-                s_secondary_cb->send(buf, len);
+                ret = s_secondary_cb->send(buf, len);
             }
         }
         else if (ret == HCI_PARSER_ENCODE_RET_PENDING)
@@ -240,9 +273,18 @@ static ble_err_t hci_to_secondary_controller(uint8_t *buf, uint16_t len)
     {
         if (s_secondary_cb && s_secondary_cb->send)
         {
-            s_secondary_cb->send(buf, len);
+            ret = s_secondary_cb->send(buf, len);
         }
     }
+
+    // #region debug-point B:secondary-send
+    if (buf && buf[0] == DATA_TYPE_COMMAND && len >= 3)
+    {
+        LOGD("secondary tx op 0x%04x len %u ret %d cb %u",
+             (uint16_t)buf[1] | ((uint16_t)buf[2] << 8), len, ret,
+             !!(s_secondary_cb && s_secondary_cb->send));
+    }
+    // #endregion
 
     return ret;
 }
@@ -253,22 +295,217 @@ static ble_err_t hci_to_secondary_controller_with_type(uint8_t type, uint8_t *in
     uint8_t *buf = NULL;
     uint16_t len = input_len + 1;
 
+    if (s_secondary_tx_mutex)
+    {
+        rtos_lock_mutex(&s_secondary_tx_mutex);
+    }
+
     buf = os_malloc(len);
 
     if (!buf)
     {
         LOGE("alloc buff err type %d len %d", type, len);
+        if (s_secondary_tx_mutex)
+        {
+            rtos_unlock_mutex(&s_secondary_tx_mutex);
+        }
         return -1;
     }
 
     buf[0] = type;
     os_memcpy(buf + 1, intput_buf, input_len);
-    hci_to_secondary_controller(buf, len);
+    ret = hci_to_secondary_controller(buf, len);
     os_free(buf);
     buf = NULL;
+    if (s_secondary_tx_mutex)
+    {
+        rtos_unlock_mutex(&s_secondary_tx_mutex);
+    }
+
+    if (ret == HCI_PARSER_ENCODE_RET_PENDING)
+    {
+        ret = 0;
+    }
+    else if (ret == HCI_PARSER_ENCODE_RET_ERROR)
+    {
+        ret = -1;
+    }
 
     return ret;
 }
+
+/* Test only: send one HCI packet directly to the secondary controller. */
+int hal_hci_test_send_to_secondary(uint8_t type, uint8_t *data, uint16_t len)
+{
+    if (!data || !len)
+    {
+        return -1;
+    }
+
+    if(type == DATA_TYPE_COMMAND)
+    {
+        LOGI("send cmd 0x%x len %d", (uint16_t)(data[1] << 8 | data[0]), data[2]);
+    }
+
+    return hci_to_secondary_controller_with_type(type, data, len);
+}
+
+static int32_t hal_hci_secondary_cmd_sync(uint16_t opcode, const uint8_t *param, uint8_t param_len)
+{
+    uint8_t cmd[3 + UINT8_MAX];
+    int32_t ret;
+
+    if (!s_secondary_cmd_sem)
+    {
+        return -1;
+    }
+
+    cmd[0] = opcode & 0xff;
+    cmd[1] = (opcode >> 8) & 0xff;
+    cmd[2] = param_len;
+
+    if (param_len)
+    {
+        os_memcpy(cmd + 3, param, param_len);
+    }
+
+    while (rtos_get_semaphore_count(&s_secondary_cmd_sem) > 0)
+    {
+        rtos_get_semaphore(&s_secondary_cmd_sem, 0);
+    }
+
+    s_secondary_sync_status = 0xff;
+    s_secondary_sync_opcode = opcode;
+
+    ret = hci_to_secondary_controller_with_type(DATA_TYPE_COMMAND, cmd, 3 + param_len);
+
+    if (ret)
+    {
+        s_secondary_sync_opcode = 0;
+        LOGE("send sync command 0x%04x err %d", opcode, ret);
+        return ret;
+    }
+
+    ret = rtos_get_semaphore(&s_secondary_cmd_sem, SECONDARY_HCI_CMD_TIMEOUT_MS);
+    s_secondary_sync_opcode = 0;
+
+    if (ret)
+    {
+        LOGE("wait command 0x%04x complete timeout %d", opcode, ret);
+        return -1;
+    }
+
+    if (s_secondary_sync_status)
+    {
+        LOGE("command 0x%04x failed, status 0x%x", opcode, s_secondary_sync_status);
+        return -1;
+    }
+
+    return 0;
+}
+
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+static void hal_hci_recovery_cancel_cmd_sync(void)
+{
+    s_secondary_sync_opcode = 0;
+}
+
+static const hal_hci_recovery_ops_t s_secondary_recovery_ops =
+{
+    .send_cmd_sync = hal_hci_secondary_cmd_sync,
+    .cancel_cmd_sync = hal_hci_recovery_cancel_cmd_sync,
+    .parser_cb = &s_hci_parser_cb,
+    .secondary_report = hci_evt_secondary_report,
+    .mark_pending_cmds = hal_hci_recovery_mark_pending_cmds,
+    .lock_pending_cmds = hal_hci_recovery_lock_pending_cmds,
+    .unlock_pending_cmds = hal_hci_recovery_unlock_pending_cmds,
+    .report_link_cleanup = hal_hci_recovery_report_link_cleanup,
+};
+
+/* Caller must hold s_multi_controller_mutex. */
+static void hal_hci_recovery_cmd_complete_locked(uint16_t opcode, uint8_t status)
+{
+    uint8_t evt[] =
+    {
+        DATA_TYPE_EVENT, 0x0e, 0x04, 0x01,
+        opcode & 0xff, (opcode >> 8) & 0xff, status
+    };
+
+    bk_dual_hci_send_to_host(evt, sizeof(evt));
+}
+
+static void hal_hci_recovery_mark_pending_cmds(void)
+{
+    multi_ct_cmd_t pending[MULTI_CONTROLLER_CMD_QUEUE_SIZE];
+    uint8_t pending_count = 0;
+    const uint8_t all_vote = (1 << MULTI_CONTROLLER_VOTE_PRI) | (1 << MULTI_CONTROLLER_VOTE_SEC);
+
+    rtos_lock_mutex(&s_multi_controller_mutex);
+
+    while (pending_count < MULTI_CONTROLLER_CMD_QUEUE_SIZE &&
+            !rtos_pop_from_queue(&s_multi_controller_cmd_queue, &pending[pending_count], 0))
+    {
+        pending_count++;
+    }
+
+    for (uint32_t i = 0; i < pending_count; i++)
+    {
+        multi_ct_cmd_t *msg = &pending[i];
+        LOGW("close pending DIR_ALL command 0x%04x, vote 0x%x, status 0x%x",
+             msg->opcode, msg->vote, msg->ret_status);
+        msg->ret_status |= SECONDARY_HCI_STATUS_HARDWARE_FAILURE;
+        msg->vote |= 1 << MULTI_CONTROLLER_VOTE_SEC;
+
+        if (msg->vote == all_vote)
+        {
+            hal_hci_recovery_cmd_complete_locked(msg->opcode, msg->ret_status);
+        }
+        else if (rtos_push_to_queue(&s_multi_controller_cmd_queue, msg, 0))
+        {
+            LOGE("requeue pending command 0x%04x failed", msg->opcode);
+            hal_hci_recovery_cmd_complete_locked(msg->opcode, msg->ret_status);
+        }
+    }
+
+    rtos_unlock_mutex(&s_multi_controller_mutex);
+}
+
+static void hal_hci_recovery_lock_pending_cmds(void)
+{
+    rtos_lock_mutex(&s_multi_controller_mutex);
+}
+
+static void hal_hci_recovery_unlock_pending_cmds(void)
+{
+    rtos_unlock_mutex(&s_multi_controller_mutex);
+}
+
+/* Caller must hold s_multi_controller_mutex. */
+static void hal_hci_recovery_report_link_cleanup(uint16_t handle, uint8_t link_type, uint16_t tx_pending)
+{
+    uint8_t disconnect_evt[] =
+    {
+        DATA_TYPE_EVENT, 0x05, 0x04, 0x00,
+        handle & 0xff, (handle >> 8) & 0xff,
+        SECONDARY_HCI_DISCONNECT_TIMEOUT
+    };
+
+    if (link_type == 1 && tx_pending)
+    {
+        uint8_t completed_evt[] =
+        {
+            DATA_TYPE_EVENT, 0x13, 0x05, 0x01,
+            handle & 0xff, (handle >> 8) & 0xff,
+            tx_pending & 0xff, (tx_pending >> 8) & 0xff
+        };
+
+        bk_dual_hci_send_to_host(completed_evt, sizeof(completed_evt));
+    }
+
+    bk_dual_hci_send_to_host(disconnect_evt, sizeof(disconnect_evt));
+}
+
+#endif
 
 #if (CONFIG_BT || CONFIG_BLE_LE_AUDIO)
 static bt_err_t dual_hci_data_to_cp_cb(uint8_t type, uint8_t *buf, uint16_t len)
@@ -305,6 +542,23 @@ static bt_err_t dual_hci_data_to_cp_cb(uint8_t type, uint8_t *buf, uint16_t len)
     int32_t ret = 0;
     //LOGD("type %d len %d %d", type, len);
 
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+    if (hal_hci_recovery_active())
+    {
+        if (type == DATA_TYPE_ACL || type == DATA_TYPE_SCO || type == DATA_TYPE_ISO)
+        {
+            return 0;
+        }
+
+        /* Recovery runs below the Host. Block Host commands until the
+         * secondary transport and persistent commands are ready again. */
+        while (hal_hci_recovery_active())
+        {
+            rtos_delay_milliseconds(10);
+        }
+    }
+#endif
+
     switch (type)
     {
     case DATA_TYPE_COMMAND:
@@ -315,6 +569,19 @@ static bt_err_t dual_hci_data_to_cp_cb(uint8_t type, uint8_t *buf, uint16_t len)
 
         LOGV("type %d len %d %d", type, len, cmd_hdr->param_len);
 
+        // #region debug-point A:host-command
+        LOGD("host cmd op 0x%04x dir %u len %u params=%02x%02x%02x%02x%02x%02x%02x%02x",
+             opcode, dir, cmd_hdr->param_len,
+             cmd_hdr->param_len > 0 ? cmd_hdr->param[0] : 0,
+             cmd_hdr->param_len > 1 ? cmd_hdr->param[1] : 0,
+             cmd_hdr->param_len > 2 ? cmd_hdr->param[2] : 0,
+             cmd_hdr->param_len > 3 ? cmd_hdr->param[3] : 0,
+             cmd_hdr->param_len > 4 ? cmd_hdr->param[4] : 0,
+             cmd_hdr->param_len > 5 ? cmd_hdr->param[5] : 0,
+             cmd_hdr->param_len > 6 ? cmd_hdr->param[6] : 0,
+             cmd_hdr->param_len > 7 ? cmd_hdr->param[7] : 0);
+        // #endregion
+
         switch (dir)
         {
         case MULTI_CONTROLLER_DIR_PRI:
@@ -322,6 +589,9 @@ static bt_err_t dual_hci_data_to_cp_cb(uint8_t type, uint8_t *buf, uint16_t len)
             break;
 
         case MULTI_CONTROLLER_DIR_SEC:
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+            hal_hci_recovery_cache_candidate(opcode, cmd_hdr->param, cmd_hdr->param_len);
+#endif
             ret = hci_to_secondary_controller_with_type(type, buf, len);
             break;
 
@@ -340,6 +610,9 @@ static bt_err_t dual_hci_data_to_cp_cb(uint8_t type, uint8_t *buf, uint16_t len)
             }
 
             bt_ipc_hci_send_cmd(cmd_hdr->opcode, cmd_hdr->param, cmd_hdr->param_len);
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+            hal_hci_recovery_cache_candidate(opcode, cmd_hdr->param, cmd_hdr->param_len);
+#endif
             ret = hci_to_secondary_controller_with_type(type, buf, len);
         }
         break;
@@ -356,11 +629,14 @@ static bt_err_t dual_hci_data_to_cp_cb(uint8_t type, uint8_t *buf, uint16_t len)
                     || opcode == APP_HCI_RD_ENC_KEY_SIZE_CMD_OPCODE)
             {
                 uint8_t *tmp_buff = buf - 1;
-                uint16_t acl_handle = (((uint16_t)tmp_buff[5]) << 8 | tmp_buff[4]);
+                uint16_t acl_handle = (((uint16_t)tmp_buff[5]) << 8 | tmp_buff[4]) & 0x0fff;
 
                 if (s_secondary_cb && s_secondary_cb->send &&
                         acl_handle >= s_secondary_cb->acl_handle_threshold_min && acl_handle <= s_secondary_cb->acl_handle_threshold_max)
                 {
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+                    hal_hci_recovery_cache_candidate(opcode, cmd_hdr->param, cmd_hdr->param_len);
+#endif
                     ret = hci_to_secondary_controller_with_type(type, buf, len);
                 }
                 else
@@ -391,19 +667,34 @@ static bt_err_t dual_hci_data_to_cp_cb(uint8_t type, uint8_t *buf, uint16_t len)
             break;
 
         case MULTI_CONTROLLER_MODE_PRI_NONE_SEC_ALL:
+        {
+            uint16_t acl_handle = acl_hdr->hdl_flags & 0x0fff;
             ret = hci_to_secondary_controller_with_type(type, buf, len);
-            break;
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+            if (!ret)
+            {
+                hal_hci_recovery_acl_tx(acl_handle);
+            }
+#endif
+        }
+        break;
 
         case MULTI_CONTROLLER_MODE_PRI_BLE_SEC_BT:
         case MULTI_CONTROLLER_MODE_PRI_BT_SEC_BLE:
         {
             uint8_t *tmp_buff = buf - 1;
-            uint16_t acl_handle = (((uint16_t)tmp_buff[2]) << 8 | tmp_buff[1]);
+            uint16_t acl_handle = (((uint16_t)tmp_buff[2]) << 8 | tmp_buff[1]) & 0x0fff;
 
             if (s_secondary_cb && s_secondary_cb->send &&
                     acl_handle >= s_secondary_cb->acl_handle_threshold_min && acl_handle <= s_secondary_cb->acl_handle_threshold_max)
             {
                 ret = hci_to_secondary_controller_with_type(type, buf, len);
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+                if (!ret)
+                {
+                    hal_hci_recovery_acl_tx(acl_handle);
+                }
+#endif
             }
             else
             {
@@ -548,15 +839,29 @@ static int32_t hci_evt_secondary_report(uint8_t *data, uint32_t len)
 
 static void notify_parse_packet_ready_ext_cb(void *input_data, uint16_t input_len)
 {
-    uint8_t *buff = ((uint8_t *)input_data) + 1;
-    uint8_t type = ((uint8_t *)input_data)[0];
-    //uint16_t len = input_len - 1;
+    uint8_t *buff;
+    uint8_t type;
+
+    if (!input_data || input_len < 2)
+    {
+        LOGE("invalid secondary packet, len %u", input_len);
+        return;
+    }
+
+    buff = ((uint8_t *)input_data) + 1;
+    type = ((uint8_t *)input_data)[0];
 
     switch (type)
     {
     case DATA_TYPE_ACL:
     case DATA_TYPE_SCO:
     case DATA_TYPE_ISO:
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+        if (hal_hci_recovery_active())
+        {
+            return;
+        }
+#endif
         hal_hci_driver_send_to_host_ext(MULTI_CONTROLLER_VOTE_SEC, input_data, input_len);
         break;
 
@@ -564,60 +869,125 @@ static void notify_parse_packet_ready_ext_cb(void *input_data, uint16_t input_le
     {
         uint8_t evt = buff[0];
 
+        if (input_len < 3 || input_len < (uint16_t)buff[1] + 3)
+        {
+            LOGE("truncated event 0x%x, len %u", evt, input_len);
+            return;
+        }
+
         switch (evt)
         {
-        case 0x10: //hardware err
-        {
-            if (buff[2] == 0x8)
+        // #region debug-point E:link-events
+        case 0x03: /* Connection Complete */
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+            if (buff[1] >= 11)
             {
-                //ignore
+                LOGD("conn complete status 0x%02x handle 0x%04x link %u active %u",
+                     buff[2], (uint16_t)buff[3] | ((uint16_t)buff[4] << 8),
+                     buff[11], hal_hci_recovery_active());
+            }
+#endif
+            break;
+
+        case 0x05: /* Disconnection Complete */
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+            if (buff[1] >= 4)
+            {
+                LOGD("disconnect complete status 0x%02x handle 0x%04x reason 0x%02x active %u",
+                     buff[2], (uint16_t)buff[3] | ((uint16_t)buff[4] << 8),
+                     buff[5], hal_hci_recovery_active());
+            }
+#endif
+            break;
+        // #endregion
+
+        case 0x10: /* Hardware Error */
+        {
+            uint8_t error_code;
+
+            if (buff[1] < 1)
+            {
+                LOGE("invalid hardware error event");
+                return;
+            }
+
+            error_code = buff[2];
+
+            if (error_code == 0x8)
+            {
                 LOGV("ignore hardware err 0x8");
                 return;
             }
-            else
-            {
-                LOGE("secondary controller hardware err 0x%x !!!", buff[2]);
-                BK_ASSERT_EX(0, "%s secondary controller hardware err 0x%x !!!\n", __func__, buff[2]);
-            }
+
+            LOGE("secondary controller hardware err 0x%x !!!", error_code);
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+            hal_hci_recovery_request(error_code);
+            return;
+#else
+            BK_ASSERT_EX(0, "%s secondary controller hardware err 0x%x !!!\n", __func__, error_code);
+#endif
         }
         break;
 
         case 0x0e:
         {
-#if CONFIG_BLUETOOTH_HOST_ENABLE_H5
-            uint16_t op = (((uint16_t)buff[4]) << 8 | buff[3]);
-            uint8_t status = buff[5];
-
-            if (op == APP_HCI_VENDOR_H5_INIT_CMD_OPCODE)
+            if (buff[1] >= 4)
             {
-                if (status)
+                uint16_t op = ((uint16_t)buff[4] << 8 | buff[3]);
+                uint8_t status = buff[5];
+
+                // #region debug-point D:command-complete
+                LOGD("cmd complete op 0x%04x status 0x%02x ncmd %u sync 0x%04x",
+                     op, status, buff[2], s_secondary_sync_opcode);
+                // #endregion
+
+                if (s_secondary_sync_opcode && s_secondary_sync_opcode == op)
                 {
-                    LOGE("recv h5 enable err status 0x%x", status);
-                    BK_ASSERT(0);
-                    break;
-                }
-                else
-                {
-                    if (s_multi_controller_sem)
+                    s_secondary_sync_status = status;
+                    s_secondary_sync_opcode = 0;
+
+                    if (s_secondary_cmd_sem && rtos_set_semaphore(&s_secondary_cmd_sem))
                     {
-                        if (rtos_set_semaphore(&s_multi_controller_sem))
-                        {
-                            LOGE("set sem err");
-                            BK_ASSERT(0);
-                            break;
-                        }
+                        LOGE("set sync command sem err");
                     }
 
-                    LOGI("enable vnd h5 ok");
+                    return;
                 }
 
-                return;
-            }
+#if CONFIG_BLUETOOTH_HOST_ENABLE_H5
+                if (op == APP_HCI_VENDOR_H5_INIT_CMD_OPCODE)
+                {
+                    LOGW("unexpected H5 enable complete, status 0x%x", status);
+                    return;
+                }
 #endif
+
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+                hal_hci_recovery_cache_complete(op, status);
+#endif
+            }
         }
         break;
+
+        // #region debug-point D:command-status
+        case 0x0f:
+            if (buff[1] >= 4)
+            {
+                LOGD("cmd status op 0x%04x status 0x%02x ncmd %u",
+                     (uint16_t)buff[4] | ((uint16_t)buff[5] << 8), buff[2], buff[3]);
+            }
+            break;
+        // #endregion
         }
 
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+        if (hal_hci_recovery_active())
+        {
+            return;
+        }
+
+        hal_hci_recovery_track_event(evt, buff, input_len);
+#endif
         hal_hci_driver_send_to_host_ext(MULTI_CONTROLLER_VOTE_SEC, input_data, input_len);
     }
     break;
@@ -644,7 +1014,7 @@ int hal_hci_driver_secondary_controller_init(bk_bluetooth_secondary_callback_t *
     ret = rtos_init_queue(&s_multi_controller_cmd_queue,
                           "multi_controller_cmd_queue",
                           sizeof(multi_ct_cmd_t),
-                          20);
+                          MULTI_CONTROLLER_CMD_QUEUE_SIZE);
 
     if (ret)
     {
@@ -660,15 +1030,13 @@ int hal_hci_driver_secondary_controller_init(bk_bluetooth_secondary_callback_t *
         return -1;
     }
 
-    static const hci_parser_callbacks_t s_hci_parser_cb =
+    ret = rtos_init_mutex(&s_secondary_tx_mutex);
+
+    if (ret)
     {
-        //.notify_parse_packet_ready_cb = notify_parse_packet_ready_cb,
-        .notify_parse_packet_ready_ext_cb = notify_parse_packet_ready_ext_cb,
-        .notify_encode_packet_ready_cb = notify_encode_packet_ready_cb,
-        // .notify_uart_change_cb = uart_controller_only_uart_change_cb,
-        // .notify_uart_reset_cb = uart_controller_only_uart_reset_cb,
-        // .read_byte = uart_controller_only_read_byte,
-    };
+        LOGE("init secondary tx mutex err %d", ret);
+        return -1;
+    }
 
     if (cb->init(hci_evt_secondary_report))
     {
@@ -686,41 +1054,30 @@ int hal_hci_driver_secondary_controller_init(bk_bluetooth_secondary_callback_t *
 
     s_secondary_cb = cb;
 
-#if CONFIG_BLUETOOTH_HOST_ENABLE_H5
-
-    if (!s_multi_controller_sem)
+#if CONFIG_BLUETOOTH_HOST_ENABLE_H5 || CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+    if (!s_secondary_cmd_sem)
     {
-        ret = rtos_init_semaphore(&s_multi_controller_sem, 1);
+        ret = rtos_init_semaphore(&s_secondary_cmd_sem, 1);
 
         if (ret)
         {
-            LOGE("init sem err %d", ret);
+            LOGE("init secondary command sem err %d", ret);
             return -1;
         }
     }
+#endif
 
-    if (s_secondary_cb && s_secondary_cb->send)
+#if CONFIG_BLUETOOTH_HOST_ENABLE_H5
     {
-        const uint8_t enable_h5[] = {DATA_TYPE_COMMAND, APP_HCI_VENDOR_H5_INIT_CMD_OPCODE & 0xff, (APP_HCI_VENDOR_H5_INIT_CMD_OPCODE >> 8 & 0xff), 1, 1};
-        s_secondary_cb->send((uint8_t *)enable_h5, sizeof(enable_h5));
+        const uint8_t enable_h5 = 1;
+        ret = hal_hci_secondary_cmd_sync(APP_HCI_VENDOR_H5_INIT_CMD_OPCODE,
+                                         &enable_h5, sizeof(enable_h5));
     }
-
-    LOGI("start wait h5 enable");
-
-    ret = rtos_get_semaphore(&s_multi_controller_sem, BEKEN_WAIT_FOREVER);
 
     if (ret)
     {
-        LOGE("wait h5 enable err %d", ret);
+        LOGE("enable vendor H5 err %d", ret);
         return -1;
-    }
-
-    LOGI("wait h5 enable completed");
-
-    if (s_multi_controller_sem)
-    {
-        rtos_deinit_semaphore(&s_multi_controller_sem);
-        s_multi_controller_sem = NULL;
     }
 
     if (hci_parser_get_interface()->set_h5_enable(1))
@@ -729,6 +1086,20 @@ int hal_hci_driver_secondary_controller_init(bk_bluetooth_secondary_callback_t *
         return -1;
     }
 
+#if !CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+    rtos_deinit_semaphore(&s_secondary_cmd_sem);
+    s_secondary_cmd_sem = NULL;
+#endif
+#endif
+
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+    ret = hal_hci_recovery_init(&s_secondary_recovery_ops, cb);
+
+    if (ret)
+    {
+        LOGE("init secondary recovery err %d", ret);
+        return -1;
+    }
 #endif
 
     return 0;
@@ -736,18 +1107,27 @@ int hal_hci_driver_secondary_controller_init(bk_bluetooth_secondary_callback_t *
 
 int hal_hci_driver_secondary_controller_deinit(void)
 {
-#if CONFIG_BLUETOOTH_HOST_ENABLE_H5
-
-    if (hci_parser_get_interface()->set_h5_enable(0))
-    {
-        LOGE("disable h5 err");
-        return -1;
-    }
-
+#if CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+    hal_hci_recovery_deinit();
 #endif
+
     hci_parser_get_interface()->deinit();
 
-    s_secondary_cb->deinit();
+#if CONFIG_BLUETOOTH_HOST_ENABLE_H5 || CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+    s_secondary_sync_opcode = 0;
+
+    if (s_secondary_cmd_sem)
+    {
+        rtos_deinit_semaphore(&s_secondary_cmd_sem);
+        s_secondary_cmd_sem = NULL;
+    }
+#endif
+
+    if (s_secondary_cb && s_secondary_cb->deinit)
+    {
+        s_secondary_cb->deinit();
+    }
+
     s_secondary_cb = NULL;
 
     rtos_deinit_queue(&s_multi_controller_cmd_queue);
@@ -755,6 +1135,9 @@ int hal_hci_driver_secondary_controller_deinit(void)
 
     rtos_deinit_mutex(&s_multi_controller_mutex);
     s_multi_controller_mutex = NULL;
+
+    rtos_deinit_mutex(&s_secondary_tx_mutex);
+    s_secondary_tx_mutex = NULL;
 
     return 0;
 }

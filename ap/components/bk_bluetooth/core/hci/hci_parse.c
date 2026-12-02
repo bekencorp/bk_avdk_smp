@@ -26,6 +26,7 @@
 #define HCI_RECV_IN_ISR 1
 
 #define HCI_PACKET_PARSER_MSG_COUNT          (50 * 16)
+#define HCI_H5_NEGO_TIMEOUT_MS                3000
 
 #define BUFFER_USE_ALLOC 0
 #define H4_READ_BUFF_SIZE 1050
@@ -608,7 +609,7 @@ static int32_t hci_parser_task_init(void)
             hci_parser_thread_handle = NULL;
         }
 
-        return 0;
+        return ret;
     }
     else
     {
@@ -824,7 +825,6 @@ static void h5_nego_completed_cb(void)
         if (rtos_set_semaphore(&s_hci_parse_sem))
         {
             LOGE("set sem err");
-            BK_ASSERT(0);
         }
     }
 }
@@ -866,12 +866,13 @@ static int32_t set_h5_enable(uint8_t enable)
 
         LOGI("start wait h5 sync/config");
 
-        ret = rtos_get_semaphore(&s_hci_parse_sem, BEKEN_WAIT_FOREVER);
+        ret = rtos_get_semaphore(&s_hci_parse_sem, HCI_H5_NEGO_TIMEOUT_MS);
 
         if (ret)
         {
-            LOGE("wait sem err %d", ret);
-            BK_ASSERT(0);
+            LOGE("wait h5 sync/config timeout or err %d", ret);
+            bk_bluetooth_h5_set_h5_enable(0);
+            s_hci_h5_enable = 0;
             ret = -1;
             goto end;
         }
@@ -888,7 +889,7 @@ end:;
 
     if (s_hci_parse_sem)
     {
-        rtos_deinit_mutex(&s_hci_parse_sem);
+        rtos_deinit_semaphore(&s_hci_parse_sem);
         s_hci_parse_sem = NULL;
     }
 

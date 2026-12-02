@@ -47,15 +47,20 @@ if (CONFIG_BLUETOOTH_AP)
 
 	if ((CONFIG_BLUETOOTH_HOST_ONLY OR CONFIG_BLUETOOTH_SUPPORT_AP_PWD_ALL) AND NOT CONFIG_BLE_MESH_ZEPHYR)
 		if (CONFIG_BLUETOOTH_HOST_ONLY)
-			list(APPEND srcs
-				"core/hci/hal_hci_core.c"
-				"core/hci/hci_distinguish.c"
-				"core/hci/hci_parse.c"
-				)
-			list(APPEND incs
-				core/hci
-				)
-		endif()
+				list(APPEND srcs
+					"core/hci/hal_hci_core.c"
+					"core/hci/hci_distinguish.c"
+					"core/hci/hci_parse.c"
+					)
+				if (CONFIG_BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY)
+					list(APPEND srcs
+						"core/hci/hal_hci_recovery.c"
+						)
+				endif()
+				list(APPEND incs
+					core/hci
+					)
+			endif()
 
 		if(CONFIG_AT)
 			if(CONFIG_BT)

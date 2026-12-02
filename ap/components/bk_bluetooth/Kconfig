@@ -77,6 +77,14 @@ menu "Bk_ble"
 		depends on (BLUETOOTH_MULTI_CONTROLLER_MODE_PRI_NONE_SEC_ALL || BLUETOOTH_MULTI_CONTROLLER_MODE_PRI_BLE_SEC_BT || BLUETOOTH_MULTI_CONTROLLER_MODE_PRI_BT_SEC_BLE)
 		default n
 
+	config BLUETOOTH_SECONDARY_CONTROLLER_RECOVERY
+		bool "secondary controller hardware error recovery"
+		depends on BLUETOOTH_MULTI_CONTROLLER
+		default n
+		help
+			Recover the secondary controller from HCI hardware errors without
+			resetting the primary controller or the Bluetooth host.
+
 	config BLUETOOTH_RELEASE_CODESIZE
 		bool "reduce ble stack size"
 		depends on BLE
