@@ -86,7 +86,7 @@ __STATIC_FORCEINLINE void sys_memset_word(uint32_t *b, uint32_t word_cnt)
  * @brief Full C support initialization
  *
  */
-__attribute__((optimize("-O3"))) \
+__attribute__((optimize("-O3", "-fno-tree-loop-distribute-patterns")))\
 __attribute__((section(".iram"))) \
 __attribute__((noinline))
 void b_bss_fill_ram(uint32_t *p, uint32_t words)
@@ -131,16 +131,59 @@ void b_bss_zero(void)
 extern const boot_copy_table_t __copy_table_start__;
 extern const boot_copy_table_t __copy_table_end__;
 
+/*
+ * C translation of the asm body below (r0 = dest, r1 = src, r2 = words):
+ *
+ *   while (words >= 8) {
+ *       uint32_t r3  = src[0], r4  = src[1], r5  = src[2], r6  = src[3];
+ *       uint32_t r7  = src[4], r8  = src[5], r9  = src[6], r10 = src[7];
+ *       src += 8;
+ *       dest[0] = r3;  dest[1] = r4;  dest[2] = r5;  dest[3] = r6;
+ *       dest[4] = r7;  dest[5] = r8;  dest[6] = r9;  dest[7] = r10;
+ *       dest += 8;
+ *       words -= 8;
+ *   }
+ *
+ *   if (words != 0) {
+ *       do {
+ *           uint32_t r3 = *src++;
+ *           *dest++ = r3;
+ *       } while (--words != 0);
+ *   }
+ */
+__attribute__((naked, noinline, aligned(32)))
+static void b_iram_copy_word(uint32_t *dest, const uint32_t *src, uint32_t words)
+{
+	__asm volatile(
+		"push  {r4-r10, lr}      \n\t"
+		"1:                     \n\t"
+		"cmp   r2, #8           \n\t"
+		"bcc   2f               \n\t"
+		"ldmia r1!, {r3-r10}    \n\t"
+		"stmia r0!, {r3-r10}    \n\t"
+		"subs  r2, r2, #8       \n\t"
+		"b     1b               \n\t"
+		"2:                     \n\t"
+		"cbz   r2, 3f           \n\t"
+		"ldr   r3, [r1], #4     \n\t"
+		"str   r3, [r0], #4     \n\t"
+		"subs  r2, r2, #1       \n\t"
+		"bne   2b               \n\t"
+		"3:                     \n\t"
+		"pop   {r4-r10, pc}     \n\t"
+		:
+		:
+		: "memory");
+}
+
 /* Copy the first copy-table entry (.iram). Must run before any IRAM resident
  * routine is called. The first entry must stay the IRAM block. */
 void b_iram_copy(void)
 {
-  void * memcpy(void *, const void *, unsigned int);
-
   boot_copy_table_t const* pTable = &__copy_table_start__;
 
   if (pTable < &__copy_table_end__) {
-    memcpy(pTable->dest, pTable->src, pTable->wlen * sizeof(uint32_t));
+    b_iram_copy_word(pTable->dest, pTable->src, pTable->wlen);
     /* Instruction barrier: ensure the just-copied IRAM code is visible to the
      * instruction fetch before it is executed from IRAM. */
     __DSB();
