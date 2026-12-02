@@ -372,15 +372,27 @@ static void dpu_flush_timer_handle(void *param)
     uint32_t refresh_delta = context->refresh_rate - context->debug.last_refresh_rate;
     context->debug.refresh_rps = (float)refresh_delta / DPU_FLUSH_TIMER_INTERVAL;
     context->debug.last_refresh_rate = context->refresh_rate;
-    LOGI("dpu_flush: rps:%.1f refresh:%u\n", context->debug.refresh_rps, context->refresh_rate);
-
-    // Calculate and log FPS for each layer
+    // Calculate FPS for each layer
     for (uint8_t layer = 0; layer < DPU_LAYER_MAX; layer++)
     {
         uint32_t frame_delta = context->frame_rate[layer] - context->debug.last_frame_rate[layer];
         context->debug.layer_fps[layer] = (float)frame_delta / DPU_FLUSH_TIMER_INTERVAL;
         context->debug.last_frame_rate[layer] = context->frame_rate[layer];
-        LOGI(" layer%u:%.1f total:%u\n", layer, context->debug.layer_fps[layer], context->frame_rate[layer]);
+    }
+
+    // Log all metrics on a single line; layer1 only when the graphic layer is enabled
+    if (context->current_config.graphic.enable)
+    {
+        LOGI("video: [fps %.1f] osd: [fps %.1f] dpu:[rps:%.1f refresh:%u]\n",
+             context->debug.layer_fps[DPU_LAYER_VIDEO],
+             context->debug.layer_fps[DPU_LAYER_GRAPHIC],
+             context->debug.refresh_rps, context->refresh_rate);
+    }
+    else
+    {
+        LOGI("video: [fps %.1f] dpu:[rps:%.1f refresh:%u]\n",
+             context->debug.layer_fps[DPU_LAYER_VIDEO],
+             context->debug.refresh_rps, context->refresh_rate);
     }
 }
 #endif
