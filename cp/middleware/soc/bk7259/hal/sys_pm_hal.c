@@ -51,13 +51,6 @@
 
 #include <modules/bad_point_nsc.h>
 
-#if CONFIG_TFM_AP_BOOT_NSC
-/* TF-M secure veneer: clear the Secure world's "AP SYS is Non-Secure" latch
- * after the AP domain is powered down, so the next AP power-on re-applies the
- * AP PPHS through the Secure alias. Implemented in ap_boot_nsc.c. */
-int psa_ap_secure_sys_close(void);
-#endif
-
 #if CONFIG_DEEP_LV
 #include "FreeRTOS.h"
 //#include "armstar.h"
@@ -1301,9 +1294,6 @@ void sys_hal_enter_deep_sleep_nspe(void *param)
 		sys_hal_power_down_m55_core();
 		SYS_PM_HAL_CPU_BARRIER();
 	}
-#if CONFIG_TFM_AP_BOOT_NSC
-	(void)psa_ap_secure_sys_close();
-#endif
 #endif
 
 	sys_hal_mask_cpu0_int();
@@ -2075,9 +2065,6 @@ __IRAM_PM void sys_hal_enter_lv(void)
 		sys_hal_power_down_m55_core();
 		SYS_PM_HAL_CPU_BARRIER();
 	}
-#if CONFIG_TFM_AP_BOOT_NSC
-	(void)psa_ap_secure_sys_close();
-#endif
 #endif
 
 // PM_GPIO_UP(36);//1
@@ -2729,9 +2716,6 @@ __IRAM_PM void sys_hal_enter_deep_lv(void)
 		sys_hal_power_down_m55_core();
 		SYS_PM_HAL_CPU_BARRIER();
 	}
-#if CONFIG_TFM_AP_BOOT_NSC
-	(void)psa_ap_secure_sys_close();
-#endif
 #endif
 
 // PM_GPIO_UP(36);//1
