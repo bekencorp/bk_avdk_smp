@@ -34,6 +34,7 @@
 #endif
 #if CONFIG_LWIP
 #include "net.h"
+#include "bk_wifi.h"
 #include "bk_net.h"
 #include "lwip/err.h"
 #else
@@ -1388,13 +1389,14 @@ int wpa_supplicant_ctrl_iface_receive(wpah_msg_t *msg)
 #if CONFIG_LWIP
 			uint8_t remove_mac[ETH_ALEN];
 
-			CHECK_WPA_S();
+			/* Keep the fixed sta netif linked, only detach it from the
+			 * vif which supplicant_main_exit() is going to remove. */
 			if (wpa_s && wpa_s->drv_priv)
 				os_memcpy(remove_mac, wpa_drv_get_mac_addr(wpa_s),
 					  ETH_ALEN);
 			else
 				bk_wifi_sta_get_mac(remove_mac);
-			net_wlan_remove_netif(remove_mac);
+			net_wlan_unbind_netif(remove_mac);
 #endif
 			supplicant_main_exit();
 			wpa_hostapd_release_scan_rst();
@@ -1661,7 +1663,8 @@ int wpa_supplicant_ctrl_iface_receive(wpah_msg_t *msg)
 			// rw_msg_send_apm_start_done_ind(true);
 
 #if CONFIG_LWIP
-			if(net_wlan_add_netif(&g_ap_param_ptr->bssid)) {
+			if (g_ap_param_ptr &&
+			    net_wlan_add_netif((uint8_t *)&g_ap_param_ptr->bssid)) {
 				WPA_LOGE("%s:add netif fail!\n", __func__);
 				res = -1;
 				break;
@@ -1696,11 +1699,11 @@ int wpa_supplicant_ctrl_iface_receive(wpah_msg_t *msg)
 	case WPA_CTRL_CMD_AP_DISABLE: {
 #if CONFIG_LWIP
 		uap_ip_down();
-		if(net_wlan_remove_netif((uint8_t*)&g_ap_param_ptr->bssid)) {
-			WPA_LOGE("%s:remove netif fail!\n", __func__);
-			res = -1;
-			break;
-		}
+		/* Keep the fixed ap netif linked, only detach it from the vif
+		 * which hostapd_main_exit() is going to remove. */
+		if (g_ap_param_ptr &&
+		    net_wlan_unbind_netif((uint8_t *)&g_ap_param_ptr->bssid))
+			WPA_LOGD("%s:unbind netif fail!\n", __func__);
 #endif
 #if CONFIG_P2P_SOFTAP_CHAN_ALIGN
 		if (hostapd_has_p2p_group_bss()) {
@@ -1910,20 +1913,44 @@ int wpa_supplicant_ctrl_iface_receive(wpah_msg_t *msg)
 	}
 #endif
 	case WPA_CTRL_CMD_P2P_DISABLE: {
-		int netif_ret;
+		bool is_gc;
 		CHECK_WPA_S();
 		// Stop any ongoing P2P find operation first to prevent reconnection
 		wpas_p2p_stop_find(wpa_s);
 		// Check if we're currently in a P2P group
 		if (wpa_s->current_ssid && wpa_s->current_ssid->p2p_group) {
+			is_gc = (wpa_s->current_ssid->mode == WPAS_MODE_INFRA);
+
+			/* Stop the IP and remove the p2p netif before
+			 * wpas_p2p_disconnect() destroys the group vif: afterwards the
+			 * netif can no longer be resolved by MAC and would stay in
+			 * netif_list with a stale binding. */
+			if (is_gc) {
+				p2p_gc_ip_down();
+#if CONFIG_LWIP
+				uint8_t gc_mac[ETH_ALEN];
+
+				bk_wifi_p2p_get_device_mac(gc_mac);
+				if (net_wlan_remove_netif(gc_mac) != ERR_OK)
+					WPA_LOGW("%s:remove gc netif failed\n", __func__);
+#endif
+			} else {
+				p2p_go_ip_down();
+#if CONFIG_LWIP
+				uint8_t p2p_mac[ETH_ALEN];
+
+				bk_get_mac(p2p_mac, MAC_TYPE_P2P);
+				if (net_wlan_remove_netif(p2p_mac) != ERR_OK)
+					WPA_LOGW("%s:remove go netif failed\n", __func__);
+#endif
+			}
+
 			// Disconnect from P2P group (works for both GO and GC)
 			wpas_p2p_disconnect(wpa_s);
 
 			// For GC (client), additionally disable supplicant
-			if (wpa_s->current_ssid->mode == WPAS_MODE_INFRA) {
-				// This is GC (client mode)
+			if (is_gc) {
 #if CONFIG_P2P_SOFTAP_CHAN_ALIGN
-				p2p_gc_ip_down();
 				if (bk_wifi_infra_sta_vif_active() ||
 				    wifi_sta_is_started()) {
 					/* wpas_p2p_disconnect handled GC; keep STA. */
@@ -1931,32 +1958,11 @@ int wpa_supplicant_ctrl_iface_receive(wpah_msg_t *msg)
 				}
 #endif
 				if (supplicant_started) {
-#if CONFIG_LWIP
-					uint8_t gc_mac[ETH_ALEN];
-
-					bk_wifi_p2p_get_device_mac(gc_mac);
-					netif_ret = net_wlan_remove_netif(gc_mac);
-					// ERR_ARG means vif not found, which is OK if already cleaned up
-					if (netif_ret && netif_ret != ERR_ARG) {
-						WPA_LOGW("%s:remove netif failed with error %d\n", __func__, netif_ret);
-					}
-#endif
 					supplicant_main_exit();
 					wpa_hostapd_release_scan_rst();
 					supplicant_started = 0;
 				}
 			} else {
-				uint8_t p2p_mac[ETH_ALEN];
-
-				p2p_go_ip_down();
-				bk_get_mac(p2p_mac, MAC_TYPE_P2P);
-				netif_ret = net_wlan_remove_netif(p2p_mac);
-				// ERR_ARG means vif not found, which is OK if already cleaned up by wpas_p2p_disconnect
-				if (netif_ret && netif_ret != ERR_ARG) {
-					WPA_LOGE("%s:remove netif fail! (error %d)\n", __func__, netif_ret);
-					res = -1;
-					break;
-				}
 #if CONFIG_P2P_SOFTAP_CHAN_ALIGN
 				if (hostapd_has_infra_bss()) {
 					hostapd_disable_p2p_bss();
@@ -1974,11 +1980,14 @@ int wpa_supplicant_ctrl_iface_receive(wpah_msg_t *msg)
 			// Not in P2P group, just disable supplicant
 			if (supplicant_started) {
 #if CONFIG_LWIP
-				netif_ret = net_wlan_remove_netif((uint8_t*)g_sta_param_ptr->own_mac);
-				// ERR_ARG means vif not found, which is OK if already cleaned up
-				if (netif_ret && netif_ret != ERR_ARG) {
-					WPA_LOGW("%s:remove netif failed with error %d\n", __func__, netif_ret);
-				}
+				uint8_t vif_mac[ETH_ALEN];
+
+				/* supplicant_main_exit() destroys the device vif below;
+				 * unbind the netif first, otherwise netif->state keeps
+				 * pointing to the freed vif (netif_set_down() alone
+				 * does not clear state). */
+				os_memcpy(vif_mac, wpa_drv_get_mac_addr(wpa_s), ETH_ALEN);
+				net_wlan_unbind_netif(vif_mac);
 #endif
 				supplicant_main_exit();
 				wpa_hostapd_release_scan_rst();
