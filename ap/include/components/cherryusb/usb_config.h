@@ -173,7 +173,17 @@
 #define CONFIG_USBDEV_MSC_MAX_LUN 1
 #endif
 #ifndef CONFIG_USBDEV_MSC_MAX_BUFSIZE
+#if CONFIG_USBD_MSC_STORAGE_QSPI_NAND
+/* The board NAND export runs over the QSPI NAND FTL, which maps 2KB pages: a
+ * 512B transfer (one sector) forces a read-modify-write of the surrounding
+ * page and a journal sync. 4KB = 8 sectors = two whole FTL pages keeps every
+ * transfer page-aligned while costing only ~3.5KB of .bss instead of ~15.5KB.
+ * Must stay a multiple of the 512B block size and of the 2KB FTL page
+ * (checked in usbd_msc_init_intf). */
+#define CONFIG_USBDEV_MSC_MAX_BUFSIZE 4096
+#else
 #define CONFIG_USBDEV_MSC_MAX_BUFSIZE 512
+#endif
 #endif
 #ifndef CONFIG_USB_MUSB_EP_NUM
 #if CONFIG_USB_RISCV_BRIDGE

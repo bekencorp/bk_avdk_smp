@@ -46,9 +46,16 @@ bk_err_t bk_nand_ftl_init(qspi_id_t id);
 /* Whether the FTL for this id has been initialised. */
 bool bk_nand_ftl_is_inited(qspi_id_t id);
 
-/* Wipe the FTL: clear the map and persist the empty state. The caller must
- * ensure no filesystem is mounted on top. */
+/* Logical format: clear the map/journal and persist the empty state. No
+ * physical erase is performed; blocks are erased on demand when reused. The
+ * caller must ensure no filesystem is mounted on top. */
 bk_err_t bk_nand_ftl_format(qspi_id_t id);
+
+/* Destructive full wipe for factory provisioning: erase every good block,
+ * retire blocks whose erase fails, preserve the existing bad-block markers
+ * and persist an empty map. Slow (whole partition) and destructive; the
+ * caller must ensure no filesystem is mounted on top. */
+bk_err_t bk_nand_ftl_wipe(qspi_id_t id);
 
 /* Logical sector size (always BK_NAND_FTL_SECTOR_SIZE). */
 uint32_t bk_nand_ftl_sector_size(qspi_id_t id);
