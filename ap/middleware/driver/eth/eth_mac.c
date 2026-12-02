@@ -3098,6 +3098,16 @@ static void ETH_SetMACConfig(ETH_HandleTypeDef *heth,  ETH_MACConfigTypeDef *mac
   /* Write to MACCR */
   MODIFY_REG(heth->Instance->MACCR, ETH_MACCR_MASK, macregval);
 
+  /* RGMII 100M/10M: PS=1 selects the MII port, whose Tx clock path divides
+   * the 125MHz root by 5 on its own. Leaving the mac_speed divider in the
+   * path stacks a second /5 and GTCLK comes out at 5MHz, which no PHY can
+   * lock to. Bypass it on the GRMII port for the MII rates; 1G keeps the
+   * /1 divider path. RMII (intf_sel=4) does not use GRCLK/GTCLK, so 0x804
+   * is left untouched there. */
+  if (((ETH_PHY_INTF_SEL_REG >> ETH_PHY_INTF_SEL_POS) & 0xFU) == 1U) {
+    eth_set_bps_grx_clk_div((macconf->Speed & ETH_MACCR_PS) != 0U ? 1U : 0U);
+  }
+
   /*------------------------ MACECR Configuration --------------------*/
   macregval = ((macconf->ExtendedInterPacketGapVal << 25) |
                ((uint32_t)macconf->ExtendedInterPacketGap << 24) |

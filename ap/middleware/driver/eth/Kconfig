@@ -87,7 +87,7 @@ menu "ETH"
 
 	config ETH_PHY_HW_RESET
 		bool "Reset Ethernet PHY through GPIO"
-		depends on PHY_JLSEMI
+		depends on ETH
 		default n
 		help
 			Reset the external Ethernet PHY before MDIO detection.

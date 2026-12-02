@@ -1933,5 +1933,20 @@ static inline void eth_set_phy_intf_sel(uint32_t value)
 	ETH_PHY_INTF_SEL_REG = reg;
 }
 
+/* Reg0x804: Bps_grx_clk_div[21] - 1 bypasses the mac_speed clock divider and
+ * feeds the 125MHz root to the port; 0 divides it per mac_speed (125/25/2.5M).
+ * The PS=1 MII port divides the Tx clock by 5 again, so 100M with bit21=0
+ * stacks two /5 stages and GTCLK comes out at 5MHz instead of 25MHz. */
+#define ETH_BPS_GRX_CLK_DIV_POS                       (21U)
+#define ETH_BPS_GRX_CLK_DIV_MASK                      (0x1UL << ETH_BPS_GRX_CLK_DIV_POS)
+
+static inline void eth_set_bps_grx_clk_div(uint32_t value)
+{
+	uint32_t reg = ETH_PHY_INTF_SEL_REG;
+	reg &= ~ETH_BPS_GRX_CLK_DIV_MASK;
+	reg |= ((value & 0x1) << ETH_BPS_GRX_CLK_DIV_POS);
+	ETH_PHY_INTF_SEL_REG = reg;
+}
+
 #endif /* __ETH_MAC_REGS_H_ */
 
