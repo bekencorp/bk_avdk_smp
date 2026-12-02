@@ -1381,6 +1381,16 @@ int rw_msg_send_scanu_req(SCAN_PARAM_T *scan_param)
 
 	}
 
+	/*
+	 * Single-channel scan with a specific SSID (fast connect): listen to the
+	 * channel for 240ms (two 120ms windows), so a beacon/probe response
+	 * missed in the first window still has a chance to be received.
+	 */
+	if ((1 == req->chan_cnt) && (req->ssid_cnt > 0) &&
+	    (0 != req->ssid[0].length)) {
+		req->duration = 240000;
+	}
+
 	req->add_ie_len = scan_param->extra_ies_len;
 	os_memcpy(extra_ies, scan_param->extra_ies, req->add_ie_len);
 	req->add_ies = (uint32_t)extra_ies;
