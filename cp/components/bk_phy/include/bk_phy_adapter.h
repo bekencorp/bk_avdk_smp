@@ -41,6 +41,7 @@ typedef struct {
     void (*_delay_us)(UINT32 us);
     UINT32 (*_ddev_control)(UINT32 handle, UINT32 cmd, VOID *param);
     int (*_bk_wdt_stop)(void);
+    int (*_bk_wdt_resume)(void);
 
     bool (*_temp_detect_is_init)(void);
     int (*_temp_detect_deinit)(void);

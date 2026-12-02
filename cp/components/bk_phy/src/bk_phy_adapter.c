@@ -557,6 +557,35 @@ static int bk_wdt_stop_wrapper(void) {
 #endif /* CONFIG_INT_WDT */
 }
 
+static int bk_wdt_resume_wrapper(void) {
+#if CONFIG_INT_WDT
+    /* Mirror of bk_wdt_stop_wrapper() for CONFIG_INT_WDT. bk_wdt_resume()
+     * covers both close_wdt() and bk_wdt_suspend(): it re-arms the WDT with
+     * its previous period and restarts the TIMER_ID2 feed timer when it was
+     * stopped. */
+    int ret = bk_wdt_resume();
+
+#if CONFIG_SUPPORT_WWDT
+    /* Same parameters as the SDK enable paths (system_main/bk_pm_sleep). */
+    bk_wwdt_start(CONFIG_INT_WWDT_PERIOD_MS, false, 0);
+#endif
+
+#if CONFIG_TASK_WDT
+    bk_task_wdt_start();
+#endif
+
+    return ret;
+#elif CONFIG_WDT_EN
+    /* Mirror of the bk_wdt_stop() branch: no other watchdog was stopped. */
+    return bk_wdt_resume();
+#else
+#if CONFIG_TASK_WDT
+    bk_task_wdt_start();
+#endif
+    return BK_FAIL;
+#endif /* CONFIG_INT_WDT */
+}
+
 static bk_err_t bk_cal_saradc_start(int32_t adc_channel, int32_t adc_clk, int32_t steady_time)
 {
     adc_config_t config = {0};
@@ -724,6 +753,7 @@ const phy_os_funcs_t g_phy_os_funcs = {
     ._delay_us                          = bk_delay_us,
     ._ddev_control                      = phy_adapter_ddev_control,
     ._bk_wdt_stop                       = bk_wdt_stop_wrapper,
+    ._bk_wdt_resume                     = bk_wdt_resume_wrapper,
 
     ._temp_detect_is_init               = temp_detect_is_init,
     ._temp_detect_deinit                = temp_detect_deinit,
