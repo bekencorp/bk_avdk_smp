@@ -166,6 +166,18 @@ bk_err_t bk_otp_ahb_update_backup(otp2_id_t item, uint8_t *value, bool write_bac
 otp_privilege_t bk_otp_apb_read_permission(otp1_id_t item);
 
 /**
+ * @brief     read OTP1 permission of one absolute OTP word
+ *
+ * @param location absolute OTP word index (0..255), not an item id
+ *
+ * @return
+ *    - OTP_NO_ACCESS: No Access permission
+ *    - OTP_READ_ONLY: Read Only permission
+ *    - OTP_READ_WRITE: Read Write permission
+ */
+otp_privilege_t bk_otp_apb_read_permission_by_location(uint32_t location);
+
+/**
  * @brief     write OTP1 permission
  *
  * @param item the item to be written
