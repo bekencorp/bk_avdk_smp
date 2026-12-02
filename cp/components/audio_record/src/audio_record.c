@@ -36,6 +36,9 @@ typedef struct {
 #if CONFIG_ADK_EQ_ALGORITHM
     audio_element_handle_t eq;
 #endif
+#if CONFIG_ADK_AEC_V3_ALGORITHM
+    audio_element_handle_t aec;
+#endif
     audio_element_handle_t encoder;
     audio_element_handle_t raw_stream;
     audio_event_iface_handle_t listener_evt;
@@ -43,6 +46,36 @@ typedef struct {
     volatile bool listener_running;
     audio_record_sta_t state;
 } audio_record_ctx_t;
+
+static audio_record_uplink_cfg_t s_uplink_cfg;
+
+void audio_record_set_uplink_cfg(const audio_record_uplink_cfg_t *cfg)
+{
+    if (cfg) {
+        s_uplink_cfg = *cfg;
+    } else {
+        os_memset(&s_uplink_cfg, 0, sizeof(s_uplink_cfg));
+    }
+}
+
+static void audio_record_apply_uplink_cfg(audio_record_cfg_t *config)
+{
+    if (s_uplink_cfg.ch_bitmap) {
+        config->ch_bitmap = s_uplink_cfg.ch_bitmap;
+    }
+    if (s_uplink_cfg.nChans) {
+        config->nChans = s_uplink_cfg.nChans;
+    }
+    if (s_uplink_cfg.adc_gain > 0.0f) {
+        config->adc_gain = s_uplink_cfg.adc_gain;
+    }
+#if CONFIG_ADK_AEC_V3_ALGORITHM
+    if (s_uplink_cfg.aec_enable) {
+        config->aec_enable = 1;
+        config->aec_cfg = s_uplink_cfg.aec_cfg;
+    }
+#endif
+}
 
 static audio_element_handle_t audio_record_create_encoder(const audio_record_cfg_t *cfg)
 {
@@ -54,7 +87,8 @@ static audio_element_handle_t audio_record_create_encoder(const audio_record_cfg
 #if CONFIG_ADK_SBC_ENCODER
         sbc_encoder_cfg_t enc_cfg = DEFAULT_SBC_ENCODER_CONFIG();
         enc_cfg.sample_rate = cfg->sampRate;
-        enc_cfg.channels    = cfg->nChans;
+        /* AEC always outputs a single channel, so the encoder follows it. */
+        enc_cfg.channels    = cfg->aec_enable ? 1 : cfg->nChans;
         enc_cfg.msbc_mode   = true;
         return sbc_enc_init(&enc_cfg);
 #else
@@ -82,24 +116,23 @@ static void audio_record_event_listener_task(void *arg)
 
 static void audio_record_build_mic_cfg(const audio_record_cfg_t *cfg, onboard_mic_stream_cfg_t *mic_cfg)
 {
-    mic_cfg->adc_cfg.chl_num     = cfg->nChans;
     mic_cfg->adc_cfg.sample_rate = cfg->sampRate;
     mic_cfg->adc_cfg.adc_samp_edge = AUD_ADC_SAMP_EDGE_RISING;
     mic_cfg->adc_cfg.clk_src = AUD_CLK_APLL;
-    mic_cfg->adc_cfg.aec_en = 0;
-    mic_cfg->adc_cfg.chl_cfg[0].bits     = cfg->bitsPerSample;
-    mic_cfg->adc_cfg.chl_cfg[0].dig_gain = cfg->adc_gain;
-    mic_cfg->adc_cfg.chl_cfg[0].ana_gain = 20;
-    mic_cfg->adc_cfg.chl_cfg[0].adc_mode = AUD_ADC_MODE_DIFFEN;
+    mic_cfg->adc_cfg.aec_en = cfg->aec_enable ? 1 : 0;
     mic_cfg->frame_size     = cfg->frame_size;
     mic_cfg->out_block_size = cfg->frame_size;
     mic_cfg->out_block_num = 2;
-    mic_cfg->ch_bitmap = (1 << AUD_ADC_CHL_0);
+    mic_cfg->ch_bitmap = cfg->ch_bitmap ? cfg->ch_bitmap : (1 << AUD_ADC_CHL_0);
     mic_cfg->adc_cfg.chl_num = 0;
     for(uint32_t j = 0; j < AUD_ADC_CHL_MAX; j++)
     {
         if(mic_cfg->ch_bitmap & (1 << j))
         {
+            mic_cfg->adc_cfg.chl_cfg[j].bits     = cfg->bitsPerSample;
+            mic_cfg->adc_cfg.chl_cfg[j].dig_gain = cfg->adc_gain;
+            mic_cfg->adc_cfg.chl_cfg[j].ana_gain = 20;
+            mic_cfg->adc_cfg.chl_cfg[j].adc_mode = AUD_ADC_MODE_DIFFEN;
             mic_cfg->adc_cfg.chl_num++;
         }
     }
@@ -117,6 +150,7 @@ audio_record_t *audio_record_create(audio_record_type_t record_type, audio_recor
     }
     os_memset(record, 0, sizeof(audio_record_t));
     os_memcpy(&record->config, config, sizeof(audio_record_cfg_t));
+    audio_record_apply_uplink_cfg(&record->config);
     return record;
 }
 
@@ -185,6 +219,19 @@ bk_err_t audio_record_open(audio_record_t *record)
         }
     }
 #endif
+#if CONFIG_ADK_AEC_V3_ALGORITHM
+    if (record->config.aec_enable) {
+        aec_v3_algorithm_cfg_t aec_cfg = record->config.aec_cfg;
+        /* the element consumes one 20ms mono frame per output block */
+        aec_cfg.aec_cfg.fs       = record->config.sampRate;
+        aec_cfg.out_block_size   = record->config.frame_size;
+        ctx->aec = aec_v3_algorithm_init(&aec_cfg);
+        if (!ctx->aec) {
+            BK_LOGE(AUDIO_RECORD_TAG, "%s, aec init failed\n", __func__);
+            goto fail;
+        }
+    }
+#endif
     /*
      * Avoid forever blocking in raw_stream_read().
      * HFP stop path waits thread exit by semaphore, so reader must wake up
@@ -200,6 +247,11 @@ bk_err_t audio_record_open(audio_record_t *record)
         goto fail;
     }
 #endif
+#if CONFIG_ADK_AEC_V3_ALGORITHM
+    if (ctx->aec && BK_OK != audio_pipeline_register(ctx->pipeline, ctx->aec, "aec")) {
+        goto fail;
+    }
+#endif
     if (ctx->encoder && BK_OK != audio_pipeline_register(ctx->pipeline, ctx->encoder, "encoder")) {
         goto fail;
     }
@@ -207,10 +259,15 @@ bk_err_t audio_record_open(audio_record_t *record)
         goto fail;
     }
     {
-        /* mic -> [eq] -> [encoder] -> raw */
-        const char *link_tag[4];
+        /* mic -> [aec] -> [eq] -> [encoder] -> raw */
+        const char *link_tag[5];
         int link_num = 0;
         link_tag[link_num++] = "mic";
+#if CONFIG_ADK_AEC_V3_ALGORITHM
+        if (ctx->aec) {
+            link_tag[link_num++] = "aec";
+        }
+#endif
 #if CONFIG_ADK_EQ_ALGORITHM
         if (ctx->eq) {
             link_tag[link_num++] = "eq";
@@ -277,6 +334,11 @@ fail:
             audio_element_deinit(ctx->eq);
         }
 #endif
+#if CONFIG_ADK_AEC_V3_ALGORITHM
+        if (ctx->aec) {
+            audio_element_deinit(ctx->aec);
+        }
+#endif
         if (ctx->encoder) {
             audio_element_deinit(ctx->encoder);
         }
@@ -329,6 +391,11 @@ bk_err_t audio_record_close(audio_record_t *record)
         audio_pipeline_unregister(ctx->pipeline, ctx->eq);
     }
 #endif
+#if CONFIG_ADK_AEC_V3_ALGORITHM
+    if (ctx->pipeline && ctx->aec) {
+        audio_pipeline_unregister(ctx->pipeline, ctx->aec);
+    }
+#endif
     if (ctx->pipeline && ctx->mic) {
         audio_pipeline_unregister(ctx->pipeline, ctx->mic);
     }
@@ -342,6 +409,11 @@ bk_err_t audio_record_close(audio_record_t *record)
 #if CONFIG_ADK_EQ_ALGORITHM
     if (ctx->eq) {
         audio_element_deinit(ctx->eq);
+    }
+#endif
+#if CONFIG_ADK_AEC_V3_ALGORITHM
+    if (ctx->aec) {
+        audio_element_deinit(ctx->aec);
     }
 #endif
     if (ctx->encoder) {

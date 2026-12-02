@@ -22,6 +22,7 @@ extern "C" {
 
 #include <components/bk_audio/audio_streams/onboard_mic_stream_v2.h>
 #include <components/bk_audio/audio_algorithms/eq_algorithm.h>
+#include <components/bk_audio/audio_algorithms/aec_v3_algorithm_v2.h>
 
 typedef enum
 {
@@ -73,6 +74,8 @@ typedef struct
     uint32_t ch_bitmap;
     uint8_t eq_enable;                   /*!< insert an EQ node after the mic when non-zero */
     eq_algorithm_cfg_t eq_cfg;           /*!< EQ node config, only used when eq_enable is set */
+    uint8_t aec_enable;                  /*!< insert an AEC node between mic and encoder when non-zero */
+    aec_v3_algorithm_cfg_t aec_cfg;      /*!< AEC node config, only used when aec_enable is set */
 } audio_record_cfg_t;
 
 #define DEFAULT_AUDIO_RECORD_CONFIG() {              \
@@ -87,7 +90,19 @@ typedef struct
     .encoder_type = AUDIO_RECORD_ENCODER_PCM,        \
     .ch_bitmap    = ONBOARD_MIC_ADC_ACTIVE_CH_0_BIT, \
     .eq_enable    = 0,                               \
+    .aec_enable   = 0,                               \
 }
+
+typedef struct
+{
+    uint8_t nChans;
+    uint32_t ch_bitmap;
+    uint8_t aec_enable;
+    float adc_gain;
+    aec_v3_algorithm_cfg_t aec_cfg;
+} audio_record_uplink_cfg_t;
+
+void audio_record_set_uplink_cfg(const audio_record_uplink_cfg_t *cfg);
 
 typedef struct audio_record audio_record_t;
 
