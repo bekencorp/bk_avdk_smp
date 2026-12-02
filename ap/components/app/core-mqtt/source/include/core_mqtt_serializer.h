@@ -624,6 +624,10 @@ typedef struct MQTTConnectProperties
      */
     uint16_t serverKeepAlive;
 
+     /**
+     * @brief Last CONNACK reason code; 0x00 on success.
+     */
+    uint8_t connackReasonCode;
 
 } MQTTConnectionProperties_t;
 

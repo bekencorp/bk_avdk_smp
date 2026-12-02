@@ -1629,6 +1629,13 @@ static MQTTStatus_t deserializeConnack( MQTTConnectionProperties_t * pConnackPro
     uint8_t * pVariableHeader = NULL;
     MQTTStatus_t statusCopy = MQTTSuccess;
 
+    /* Record the CONNACK reason code for the caller before validation. */
+    if( ( pIncomingPacket->pRemainingData != NULL ) &&
+        ( pIncomingPacket->remainingLength >= MQTT_PACKET_CONNACK_MINIMUM_SIZE ) )
+    {
+        pConnackProperties->connackReasonCode = pIncomingPacket->pRemainingData[ 1 ];
+    }
+
     /* Validate the arguments. */
     status = validateConnackParams( pIncomingPacket, pSessionPresent );
 
@@ -5019,6 +5026,7 @@ MQTTStatus_t MQTT_InitConnect( MQTTConnectionProperties_t * pConnectProperties )
         pConnectProperties->retainAvailable = 1U;
         pConnectProperties->serverTopicAliasMax = 0U;
         pConnectProperties->serverKeepAlive = UINT16_MAX;
+        pConnectProperties->connackReasonCode = 0U;
     }
 
     return status;
