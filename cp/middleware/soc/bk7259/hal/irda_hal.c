@@ -24,7 +24,7 @@
 bk_err_t irda_hal_init(void)
 {
 	irda_ll_set_soft_reset_soft_reset(0);
-	delay_ms(20);
+	delay_ms(2);
 	irda_ll_set_soft_reset_soft_reset(1);
 	return BK_OK;
 }
