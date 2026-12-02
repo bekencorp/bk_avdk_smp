@@ -73,6 +73,7 @@
 #if !CONFIG_SPE
 #include "tfm_ap_mbist_nsc.h"
 #include "tfm_otp_nsc.h"
+#include "tfm_ap_boot_nsc.h"
 #if CONFIG_AP_MBIST_ENABLE && !CONFIG_TFM_OTP_NSC
 #error "AP MBIST on a Non-Secure CP needs CONFIG_TFM_OTP_NSC for the OTP repair path"
 #endif
@@ -277,12 +278,19 @@ _Static_assert(AP_STUB_WINDOW_SIZE >= (4U * AP_STUB_CPU0_SIZE),
 
 /* Production prints exactly one result line per scan: ret:0/1,count:n,time:<ms>.
  * time covers AP power-on, the core boot, the three combos, the repair scan
- * and the OTP merge/burn/lock. The detailed trace is compiled only when
- * AP_MBIST_DEBUG is set, and a release image is always silent even if a debug
- * switch leaks into it. */
+ * and the OTP merge/burn/lock. The result line goes through BK_LOGI/BK_LOGE so
+ * it survives the release log filter; the detailed combo trace is compiled only
+ * when AP_MBIST_DEBUG is set. */
 #define ATP_RESULT_LOG(ret, count, ms) \
-	bk_printf("[ap_mbist] ret:%u,count:%u,time:%ums\r\n", \
-		  (unsigned)(ret), (unsigned)(count), (unsigned)(ms))
+	do { \
+		if ((ret) == 0U) { \
+			BK_LOGI("ap_mbist", "[ap_mbist] ret:%u,count:%u,time:%ums\r\n", \
+				(unsigned)(ret), (unsigned)(count), (unsigned)(ms)); \
+		} else { \
+			BK_LOGE("ap_mbist", "[ap_mbist] ret:%u,count:%u,time:%ums\r\n", \
+				(unsigned)(ret), (unsigned)(count), (unsigned)(ms)); \
+		} \
+	} while (0)
 #if CONFIG_AP_MBIST_DEBUG && !CONFIG_RELEASE_VERSION
 #define ATP_LOG(fmt, ...)     bk_printf("[ap_mbist] " fmt "\r\n", ##__VA_ARGS__)
 #else
@@ -658,6 +666,14 @@ static void ap_power_off(void)
 	bk_delay_us(10);
 	sys_ll_set_ana_reg9_pwd_hsldo(1);
 	sys_ll_set_ana_reg10_spi_latch1v(0);
+#if CONFIG_TFM_AP_BOOT_NSC
+	/* The AP-side PPHS was reset with the domain. Clear the Secure world's
+	 * "AP SYS is Non-Secure" latch now that the domain is actually down so
+	 * the teardown power-on opens the window through the Secure alias. */
+	if (psa_ap_secure_sys_close() != 0) {
+		BK_LOGE("ap_mbist", "ap secure sys close failed\r\n");
+	}
+#endif
 }
 
 /* Common teardown: stop the MCHK engine, restore the CP/shared configuration

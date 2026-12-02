@@ -121,6 +121,10 @@ bk_err_t sys_hal_ap_clock_power_ctrl(power_module_state_t power_state);
  * program the AP SysCfg through the NS alias. Resolved from libtfm_s_veneers.a
  * at NS link time. */
 int psa_ap_secure_sys_open(void);
+/* TF-M secure veneer: clear the Secure-side "AP SYS is Non-secure" latch when
+ * the AP power domain goes down, so the next power-on opens through the Secure
+ * alias and re-applies the AP PPHS. */
+int psa_ap_secure_sys_close(void);
 #endif
 
 bk_err_t sys_hal_init()
@@ -3686,7 +3690,6 @@ bk_err_t sys_hal_ap_clock_power_ctrl(power_module_state_t power_state)
 		 * Keep the SRAM/cache PWD bits untouched: m55_mem_ret=0 asserts
 		 * retention for AP fast resume.
 		 */
-
 		aon_pmu_ll_set_r2_m55_clk_en(0); // clk disable
 		bk_delay_us(1);
 		aon_pmu_ll_set_r2_m55_iso_en(1);
@@ -3707,6 +3710,15 @@ bk_err_t sys_hal_ap_clock_power_ctrl(power_module_state_t power_state)
 		bk_delay_us(10);
 		sys_ll_set_ana_reg9_pwd_hsldo(1);
 		sys_ll_set_ana_reg10_spi_latch1v(0);
+#if CONFIG_TFM_AP_BOOT_NSC
+		/* The AP-side PPHS was reset with the domain. Clear the Secure
+		 * world's "AP SYS is Non-Secure" latch only now that the domain is
+		 * actually down, so the next power-on opens the window through the
+		 * Secure alias and re-applies the AP PPHS. */
+		if (psa_ap_secure_sys_close() != 0) {
+			os_printf("ap secure sys close failed\r\n");
+		}
+#endif
 	}
 
 	return BK_OK;
