@@ -148,8 +148,6 @@ int32_t bk_cdc_acm_io_write_data(char *p_tx, uint32_t l_tx)
 	if(ret != tx_len)
 		USB_CDC_LOGE("bk_cdc_acm_io_write_data fail, ret %d\r\n", ret);
 
-	rtos_delay_milliseconds(2);
-    
 	return ret;
 }
 
