@@ -136,6 +136,10 @@ menu "Media"
 		bool "support 1280X720 pipeline"
 		default n
 
+	config MEDIA_PIPELINE_PARALLEL_EXECUTION
+		bool "enable pipeline modules parallel execution"
+		default n
+
 	config JPEG_FRAME_SIZE
 		int "config a jpeg frame size unit(byte), range 0-200k, default 100k"
 		range 0 204800

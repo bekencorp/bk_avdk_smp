@@ -217,6 +217,16 @@ static void h264_encode_reset_handle(void)
 		h264_encode_config->decoder_buffer = NULL;
 	}
 
+#if CONFIG_MEDIA_PIPELINE_PARALLEL_EXECUTION
+	while (!list_empty(&h264_encode_config->request_list))
+	{
+		pipeline_encode_request_t *request = list_entry(h264_encode_config->request_list.next,
+			pipeline_encode_request_t, list);
+		list_del(&request->list);
+		os_free(request);
+	}
+#endif
+
 	LOGV("%s, %d-%d\r\n", __func__, h264_encode_config->line_done_index, h264_encode_config->line_done_cnt);
 
 	LOGD("%s, complete\r\n", __func__);
@@ -960,6 +970,16 @@ static void h264_timer_handle(void *arg1, void *arg2)
 {
 	LOGD("%s, timeout\n", __func__);
 
+#if CONFIG_MEDIA_PIPELINE_PARALLEL_EXECUTION
+	if (!h264_encode_config->input_buf_type && check_jpeg_decode_task_is_open())
+	{
+		jpeg_decode_task_send_msg(JPEGDEC_RESET, 0);
+	}
+	else
+	{
+		h264_encode_task_send_msg(H264_ENCODE_RESET, 0);
+	}
+#else
 	h264_encode_reset_handle();
 
 	if (!list_empty(&h264_encode_config->request_list))
@@ -987,6 +1007,7 @@ static void h264_timer_handle(void *arg1, void *arg2)
 	// complete frame
 	h264_encode_config->decoder_free_cb(h264_encode_config->decoder_buffer, h264_encode_config->decoder_free_args);
 	h264_encode_config->decoder_buffer = NULL;
+#endif
 }
 
 bk_err_t h264_encode_task_open(bk_video_pipeline_h264e_config_t *config, const bk_h264e_callback_t *cb)

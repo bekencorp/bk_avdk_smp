@@ -371,6 +371,37 @@ static void jpeg_decode_line_start_continue(void)
 	}
 }
 
+#if CONFIG_MEDIA_PIPELINE_PARALLEL_EXECUTION
+static void jpeg_decode_hw_line_continue(void)
+{
+	if (jdec_config->jdec_mode != JPEGDEC_HW_MODE)
+	{
+		return;
+	}
+
+	if (!jdec_config->module[PIPELINE_MOD_H264].start
+		&& !jdec_config->module[PIPELINE_MOD_ROTATE].start
+		&& !jdec_config->module[PIPELINE_MOD_SCALE].start)
+	{
+		return;
+	}
+
+	if (jdec_config->state != DECODE_STATE_IDLE
+		|| jdec_config->jpeg_frame == NULL
+		|| jpeg_decode_frame_is_last_line(jdec_config->jdec_line_count))
+	{
+		return;
+	}
+
+	pipeline_mux_buf_t *mux_next = &jdec_config->mux_buf[jdec_config->jdec_line_count & 0x01];
+
+	if (jpeg_decode_mux_buf_mask(mux_next))
+	{
+		jpeg_decode_line_start_continue();
+	}
+}
+#endif
+
 static void jpeg_decode_line_complete_handler(jpeg_dec_res_t *result)
 {
 	DECODER_LINE_END();
@@ -403,7 +434,12 @@ static void jpeg_decode_line_complete_handler(jpeg_dec_res_t *result)
 		}
 	}
 
-	jdec_config->state = DECODE_STATE_IDLE;
+#if CONFIG_MEDIA_PIPELINE_PARALLEL_EXECUTION
+	if (jdec_config->jdec_mode != JPEGDEC_HW_MODE)
+#endif
+	{
+		jdec_config->state = DECODE_STATE_IDLE;
+	}
 }
 
 
@@ -788,6 +824,9 @@ static void jpeg_decode_start_handle(frame_buffer_t *jpeg_frame)
 		}
 
 		jdec_config->mux_buf_count++;
+#if CONFIG_MEDIA_PIPELINE_PARALLEL_EXECUTION
+		jdec_config->state = DECODE_STATE_DECODING;
+#endif
 		ret = bk_jpeg_dec_hw_start(jdec_config->jpeg_frame->length, jdec_config->jpeg_frame->frame, jdec_config->decoder_buf);
 	}
 	else
@@ -868,6 +907,13 @@ static void jpeg_decode_line_done_handle(uint32_t param)
 		return;
 	}
 
+#if CONFIG_MEDIA_PIPELINE_PARALLEL_EXECUTION
+	if (jdec_config->jdec_mode == JPEGDEC_HW_MODE)
+	{
+		jdec_config->state = DECODE_STATE_IDLE;
+	}
+#endif
+
 	request.jdec_type = jdec_config->jdec_type;
 	request.width = jdec_config->jpeg_frame->width;
 	request.height = jdec_config->jpeg_frame->height;
@@ -900,25 +946,31 @@ static void jpeg_decode_line_done_handle(uint32_t param)
 		}
 	}
 
+#if CONFIG_MEDIA_PIPELINE_PARALLEL_EXECUTION
+	if (j > 0 && jdec_config->jdec_mode == JPEGDEC_HW_MODE
+		&& jdec_config->module[PIPELINE_MOD_H264].start
+		&& !jdec_config->module[PIPELINE_MOD_ROTATE].start
+		&& !jdec_config->module[PIPELINE_MOD_SCALE].start)
+	{
+		jpeg_decode_hw_line_continue();
+	}
+#endif
+
 	rtos_unlock_mutex(&jdec_info->lock);
 	if (j == 0)
 	{
-		LOGD("%s, %d\n", __func__, __LINE__);
-		jpeg_decode_task_send_msg(JPEGDEC_FINISH, 0);
-	}
-	else
-	{
-		if (0)//jdec_config->mux_buf_count < MUX_MAX)
+#if CONFIG_MEDIA_PIPELINE_PARALLEL_EXECUTION
+		if (jdec_config->jdec_mode == JPEGDEC_HW_MODE
+			&& !(jpeg_decode_check_buf_state(&jdec_config->mux_buf[0])
+				&& jpeg_decode_check_buf_state(&jdec_config->mux_buf[1])))
 		{
-			if (!jpeg_decode_frame_is_last_line(mux_buf->buffer.index))
-			{
-				uint8_t next_id = !(mux_buf->buffer.id);
-				pipeline_mux_buf_t *mux_next = &jdec_config->mux_buf[next_id];
-				if (jpeg_decode_mux_buf_mask(mux_next))
-				{
-					jpeg_decode_line_start_continue();
-				}
-			}
+			LOGW("%s, %d wait pending block\n", __func__, __LINE__);
+		}
+		else
+#endif
+		{
+			LOGD("%s, %d\n", __func__, __LINE__);
+			jpeg_decode_task_send_msg(JPEGDEC_FINISH, 0);
 		}
 	}
 }
@@ -942,6 +994,9 @@ static void jpeg_decode_finish_handle(uint32_t param)
 	}
 
 	jdec_config->jdec_line_count = 0;
+#if CONFIG_MEDIA_PIPELINE_PARALLEL_EXECUTION
+	jdec_config->state = DECODE_STATE_IDLE;
+#endif
 
 	os_memset(&jdec_config->mux_buf, 0, sizeof(pipeline_mux_buf_t) * MUX_MAX);
 
@@ -1119,6 +1174,27 @@ static void jpeg_decode_notify_handle(uint32_t param, pipeline_module_t module)
 			goto out;
 		}
 
+#if CONFIG_MEDIA_PIPELINE_PARALLEL_EXECUTION
+		if (jdec_config->jdec_mode == JPEGDEC_HW_MODE)
+		{
+			bool no_consumer = !jdec_config->module[PIPELINE_MOD_H264].start
+				&& !jdec_config->module[PIPELINE_MOD_ROTATE].start
+				&& !jdec_config->module[PIPELINE_MOD_SCALE].start;
+
+			if (jdec_config->jpeg_frame != NULL
+				&& (jpeg_decode_frame_is_last_line(jdec_config->jdec_line_count) || no_consumer)
+				&& jpeg_decode_check_buf_state(&jdec_config->mux_buf[0])
+				&& jpeg_decode_check_buf_state(&jdec_config->mux_buf[1]))
+			{
+				jpeg_decode_task_send_msg(JPEGDEC_FINISH, mux_buf->buffer.ok);
+			}
+			else
+			{
+				jpeg_decode_hw_line_continue();
+			}
+		}
+		else
+#endif
 		if (jpeg_decode_frame_is_last_line(mux_buf->buffer.index))
 		{
 			LOGV("%s %d, %d %d\r\n", __func__, __LINE__, jdec_config->jdec_line_count, mux_buf->buffer.ok);
