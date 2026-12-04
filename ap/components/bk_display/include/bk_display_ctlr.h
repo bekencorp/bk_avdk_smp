@@ -146,8 +146,11 @@ typedef struct
     bk_display_dual_qspi_ctlr_config_t config;
     bk_display_ctlr_handle_t disp_handle0;
     bk_display_ctlr_handle_t disp_handle1;
-    frame_buffer_t *disp_buffer1;
-    frame_buffer_t *disp_buffer2;
+    frame_buffer_t disp_buffer1;                 /* half0 descriptor (embedded for __containerof) */
+    frame_buffer_t disp_buffer2;                 /* half1 descriptor (embedded for __containerof) */
+    frame_buffer_t *orig_frame;                  /* caller's frame, returned to caller's cb */
+    bk_err_t (*orig_cb)(void *args);             /* caller's completion callback */
+    volatile uint32_t halves_done;               /* 0..2, both halves done -> invoke orig_cb */
     bk_display_ctlr_t ops;
 } private_display_dual_qspi_ctlr_t;
 
@@ -156,8 +159,11 @@ typedef struct
     bk_display_dual_spi_ctlr_config_t config;
     bk_display_ctlr_handle_t disp_handle0;
     bk_display_ctlr_handle_t disp_handle1;
-    frame_buffer_t *disp_buffer1;
-    frame_buffer_t *disp_buffer2;
+    frame_buffer_t disp_buffer1;
+    frame_buffer_t disp_buffer2;
+    frame_buffer_t *orig_frame;
+    bk_err_t (*orig_cb)(void *args);
+    volatile uint32_t halves_done;
     bk_display_ctlr_t ops;
 } private_display_dual_spi_ctlr_t;
 

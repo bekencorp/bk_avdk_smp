@@ -13,11 +13,23 @@
 #define LOGD(...) BK_LOGD(TAG, ##__VA_ARGS__)
 #define LOGV(...) BK_LOGV(TAG, ##__VA_ARGS__)
 
+static avdk_err_t dual_spi_display_half_done(private_display_dual_spi_ctlr_t *dual)
+{
+    if (++dual->halves_done == 2) {
+        dual->halves_done = 0;
+        return dual->orig_cb ? dual->orig_cb(dual->orig_frame) : AVDK_ERR_OK;
+    }
+    return AVDK_ERR_OK;
+}
+
 static avdk_err_t dual_spi_display_lcd0_free_cb(void *frame)
 {
-    // Nothing to do
+    return dual_spi_display_half_done(__containerof((frame_buffer_t *)frame, private_display_dual_spi_ctlr_t, disp_buffer1));
+}
 
-    return AVDK_ERR_OK;
+static avdk_err_t dual_spi_display_lcd1_free_cb(void *frame)
+{
+    return dual_spi_display_half_done(__containerof((frame_buffer_t *)frame, private_display_dual_spi_ctlr_t, disp_buffer2));
 }
 
 static avdk_err_t dual_spi_display_ctlr_open(bk_display_ctlr_t *controller)
@@ -53,9 +65,6 @@ static avdk_err_t dual_spi_display_ctlr_delete(bk_display_ctlr_t *controller)
     private_display_dual_spi_ctlr_t *dual_spi_controller = __containerof(controller, private_display_dual_spi_ctlr_t, ops);
     AVDK_RETURN_ON_FALSE(dual_spi_controller, AVDK_ERR_INVAL, TAG, "control is NULL");
 
-    os_free(dual_spi_controller->disp_buffer1);
-    os_free(dual_spi_controller->disp_buffer2);
-
     bk_display_delete(dual_spi_controller->disp_handle0);
     bk_display_delete(dual_spi_controller->disp_handle1);
 
@@ -66,17 +75,19 @@ static avdk_err_t dual_spi_display_ctlr_delete(bk_display_ctlr_t *controller)
 
 static avdk_err_t dual_spi_display_ctlr_flush(bk_display_ctlr_t *controller, frame_buffer_t *frame, bk_err_t (*free_t)(void *args))
 {
-    private_display_dual_spi_ctlr_t *dual_spi_controller = __containerof(controller, private_display_dual_spi_ctlr_t, ops);
-    AVDK_RETURN_ON_FALSE(dual_spi_controller, AVDK_ERR_INVAL, TAG, "control is NULL");
+    private_display_dual_spi_ctlr_t *dual = __containerof(controller, private_display_dual_spi_ctlr_t, ops);
+    AVDK_RETURN_ON_FALSE(dual, AVDK_ERR_INVAL, TAG, "control is NULL");
 
-    frame_buffer_t *frame_buffer = frame;
-    dual_spi_controller->disp_buffer1->frame = frame_buffer->frame;
-    dual_spi_controller->disp_buffer1->size = frame_buffer->size / 2;
-    dual_spi_controller->disp_buffer2->frame = frame_buffer->frame + frame_buffer->size / 2;
-    dual_spi_controller->disp_buffer2->size = frame_buffer->size / 2;
+    dual->disp_buffer1.frame = frame->frame;
+    dual->disp_buffer1.size  = frame->size / 2;
+    dual->disp_buffer2.frame = frame->frame + frame->size / 2;
+    dual->disp_buffer2.size  = frame->size / 2;
+    dual->orig_frame = frame;
+    dual->orig_cb    = free_t;
+    dual->halves_done = 0;
 
-    bk_display_flush(dual_spi_controller->disp_handle0, dual_spi_controller->disp_buffer1, dual_spi_display_lcd0_free_cb);
-    bk_display_flush(dual_spi_controller->disp_handle1, dual_spi_controller->disp_buffer2, free_t);
+    bk_display_flush(dual->disp_handle0, &dual->disp_buffer1, dual_spi_display_lcd0_free_cb);
+    bk_display_flush(dual->disp_handle1, &dual->disp_buffer2, dual_spi_display_lcd1_free_cb);
 
     return AVDK_ERR_OK;
 }
@@ -95,13 +106,6 @@ avdk_err_t bk_display_dual_spi_ctlr_new(bk_display_ctlr_handle_t *handle, bk_dis
     os_memset(controller, 0, sizeof(private_display_dual_spi_ctlr_t));
 
     os_memcpy(&controller->config, config, sizeof(bk_display_dual_spi_ctlr_config_t));
-
-    controller->disp_buffer1 = os_malloc(sizeof(frame_buffer_t));
-    controller->disp_buffer2 = os_malloc(sizeof(frame_buffer_t));
-    AVDK_RETURN_ON_FALSE(controller->disp_buffer1, AVDK_ERR_NOMEM, TAG, AVDK_ERR_NOMEM_TEXT);
-    AVDK_RETURN_ON_FALSE(controller->disp_buffer2, AVDK_ERR_NOMEM, TAG, AVDK_ERR_NOMEM_TEXT);
-    os_memset(controller->disp_buffer1, 0, sizeof(frame_buffer_t));
-    os_memset(controller->disp_buffer2, 0, sizeof(frame_buffer_t));
 
     bk_display_spi_ctlr_new(&controller->disp_handle0, &controller->config.lcd0_config);
     bk_display_spi_ctlr_new(&controller->disp_handle1, &controller->config.lcd1_config);

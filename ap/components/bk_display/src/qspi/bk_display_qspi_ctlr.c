@@ -28,15 +28,17 @@ static bk_err_t lcd_qspi_display_task_send_msg(private_display_qspi_context_t *c
     bk_err_t ret = BK_OK;
     lcd_qspi_display_msg_t msg;
 
-    if (context && context->disp_task_running) {
-        msg.event = type;
-        msg.param0 = param0;
-        msg.param1 = param1;
+    if (!context || !context->disp_task_running) {
+        return BK_ERR_NOT_INIT;
+    }
 
-        ret = rtos_push_to_queue(&context->queue, &msg, BEKEN_WAIT_FOREVER);
-        if (ret != BK_OK) {
-            LOGE("%s push failed\n", __func__);
-        }
+    msg.event = type;
+    msg.param0 = param0;
+    msg.param1 = param1;
+
+    ret = rtos_push_to_queue(&context->queue, &msg, BEKEN_WAIT_FOREVER);
+    if (ret != BK_OK) {
+        LOGE("%s push failed\n", __func__);
     }
 
     return ret;
@@ -102,7 +104,7 @@ static void lcd_qspi_display_task_entry(beken_thread_arg_t arg)
                     do {
                         ret = rtos_pop_from_queue(&context->queue, &msg, BEKEN_NO_WAIT);
                         if (ret == BK_OK) {
-                            if (msg.event == DISPLAY_FRAME_REQUEST) {
+                            if (msg.event == LCD_QSPI_DISP_REQUEST) {
                                 if (msg.param1 != 0) {
                                     ((flush_complete_t)msg.param1)((frame_buffer_t *)msg.param0);
                                 }
