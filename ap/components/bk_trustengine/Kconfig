@@ -1,0 +1,16 @@
+menu "BK GCM"
+	config BK_GCM
+		bool "Enable AES-GCM hardware interface (TrustEngine)"
+		default n
+		depends on OTP_V1
+		depends on !TRUSTENGINE
+		help
+			Enable the AP side AES-GCM hardware interface implemented on
+			the TrustEngine/Dubhe crypto engine. It does not depend on
+			mbedtls and supports both a plaintext AES key and the OTP
+			device root key. IVs are generated from the TrustEngine TRNG.
+
+			When mbedtls hardware acceleration (CONFIG_TRUSTENGINE) is
+			enabled, use mbedtls_gcm_* instead to avoid duplicate
+			TrustEngine driver instances.
+endmenu
