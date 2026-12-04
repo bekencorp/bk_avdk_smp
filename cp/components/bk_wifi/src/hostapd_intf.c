@@ -316,6 +316,9 @@ void *sta_mgmt_get_sta(const uint8_t *mac);
 int hapd_get_sta_info(struct prism2_hostapd_param *param, int len)
 {
 	void *entry;
+	uint32_t last_active;
+	uint32_t now;
+	uint32_t diff;
 
 	if (NULL == param)
 		return BK_ERR_PARAM;
@@ -323,11 +326,17 @@ int hapd_get_sta_info(struct prism2_hostapd_param *param, int len)
 	param->u.get_info_sta.inactive_sec = 0;
 
 	entry = sta_mgmt_get_sta(param->sta_addr);
+	if (!entry)
+		return 0;
 
-	if (entry && sta_mgmt_get_last_active(entry)) {
-		// TODO: bk7236 hal_machw_time may not accessable when enter PS.
-		param->u.get_info_sta.inactive_sec = (bk_wifi_get_mac_time() - sta_mgmt_get_last_active(entry)) / 1000000;
-	}
+	last_active = sta_mgmt_get_last_active(entry);
+	if (!last_active)
+		return 0;
+
+	now = bk_wifi_get_mac_time();
+	diff = (now >= last_active) ? (now - last_active) : 0;
+
+	param->u.get_info_sta.inactive_sec = diff / 1000000;
 
 	return 0;
 }
