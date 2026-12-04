@@ -66,6 +66,11 @@ static int otp_active()
 	return otp_hal_power_on(&s_otp.hal);
 }
 
+bk_err_t bk_otp_power_on(void)
+{
+	return (otp_active() == 0) ? BK_OK : BK_ERR_OTP_INIT_FAIL;
+}
+
 static int switch_map(uint8_t map_id)
 {
 	if(otp_map == NULL){
