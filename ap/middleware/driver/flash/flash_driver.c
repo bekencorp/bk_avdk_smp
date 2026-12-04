@@ -128,10 +128,9 @@ static inline void flash_exit_critical(uint32_t flags)
 static beken_mutex_t s_flash_mutex = NULL;
 #endif
 #if CONFIG_FLASH_CP_AP_DIRECT_ACCESS
-static uint32_t s_flash_lock_cpu_id = FLASH_SHARED_CPU_MAX;
 static volatile uint8_t s_flash_irq_lock_depth[FLASH_SHARED_CPU_MAX];
-static uint8_t  s_flash_thread_lock_depth = 0;
-static uint32_t s_flash_lock_irq_flags = 0;
+static volatile uint8_t s_flash_thread_lock_depth[FLASH_SHARED_CPU_MAX];
+static uint32_t s_flash_lock_irq_flags[FLASH_SHARED_CPU_MAX];
 #endif
 static void flash_lock_init(void)
 {
@@ -144,9 +143,13 @@ static void flash_lock_init(void)
 static void flash_lock(void)
 {
 #if CONFIG_FLASH_CP_AP_DIRECT_ACCESS
-	if (!rtos_is_in_interrupt_context() && s_flash_thread_lock_depth > 0) {
-		s_flash_thread_lock_depth++;
-		return;
+	if (!rtos_is_in_interrupt_context() && rtos_local_irq_disabled()) {
+		uint32_t cpu_id = bk_flash_shared_get_cpu_id();
+
+		if (s_flash_thread_lock_depth[cpu_id] > 0) {
+			s_flash_thread_lock_depth[cpu_id]++;
+			return;
+		}
 	}
 #endif
 	if(rtos_is_in_interrupt_context() || rtos_local_irq_disabled())
@@ -169,34 +172,38 @@ static void flash_lock(void)
 	mb_flash_op_prepare();
 
 #if CONFIG_FLASH_CP_AP_DIRECT_ACCESS
-	s_flash_lock_irq_flags = rtos_disable_int();
-	s_flash_lock_cpu_id = bk_flash_shared_get_cpu_id();
-	if (bk_flash_shared_acquire(s_flash_lock_cpu_id) != BK_OK) {
-		s_flash_lock_cpu_id = FLASH_SHARED_CPU_MAX;
-		rtos_enable_int(s_flash_lock_irq_flags);
+	uint32_t irq_flags = rtos_disable_int();
+	uint32_t cpu_id = bk_flash_shared_get_cpu_id();
+	s_flash_lock_irq_flags[cpu_id] = irq_flags;
+	if (bk_flash_shared_acquire(cpu_id) != BK_OK) {
+		rtos_enable_int(irq_flags);
 		xTaskResumeAll();
 #ifdef CONFIG_FREERTOS_SMP
 		rtos_unlock_mutex(&s_flash_mutex);
 #endif
 		BK_ASSERT(0);
 	}
-	s_flash_thread_lock_depth = 1;
+	s_flash_thread_lock_depth[cpu_id] = 1;
 #endif
 }
 
 static void flash_unlock(void)
 {
 #if CONFIG_FLASH_CP_AP_DIRECT_ACCESS
-	if (!rtos_is_in_interrupt_context() && s_flash_thread_lock_depth > 0) {
-		s_flash_thread_lock_depth--;
-		if (s_flash_thread_lock_depth > 0)
+	uint32_t cpu_id = bk_flash_shared_get_cpu_id();
+
+	if (!rtos_is_in_interrupt_context() && s_flash_thread_lock_depth[cpu_id] > 0) {
+		s_flash_thread_lock_depth[cpu_id]--;
+		if (s_flash_thread_lock_depth[cpu_id] > 0)
 			return;
 	} else if (rtos_is_in_interrupt_context() || rtos_local_irq_disabled()) {
-		uint32_t cpu_id = bk_flash_shared_get_cpu_id();
 		if (s_flash_irq_lock_depth[cpu_id] > 0) {
 			s_flash_irq_lock_depth[cpu_id]--;
 			bk_flash_shared_release(cpu_id);
 		}
+		return;
+	} else {
+		/* Unlock without a matching lock; nothing was taken, restore nothing. */
 		return;
 	}
 #else
@@ -207,11 +214,8 @@ static void flash_unlock(void)
 #endif
 
 #if CONFIG_FLASH_CP_AP_DIRECT_ACCESS
-	if (s_flash_lock_cpu_id < FLASH_SHARED_CPU_MAX) {
-		bk_flash_shared_release(s_flash_lock_cpu_id);
-		s_flash_lock_cpu_id = FLASH_SHARED_CPU_MAX;
-	}
-	rtos_enable_int(s_flash_lock_irq_flags);
+	bk_flash_shared_release(cpu_id);
+	rtos_enable_int(s_flash_lock_irq_flags[cpu_id]);
 #endif
 
 	mb_flash_op_finish();
