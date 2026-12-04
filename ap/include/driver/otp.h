@@ -42,6 +42,20 @@ bk_err_t bk_otp_init(void);
  *    - others: other errors.
  */
 bk_err_t bk_otp_deinit(void);
+
+/**
+ * @brief     Power on the OTP macrocell and keep it active.
+ *
+ * Enables the OTP clock, powers the ENCP domain and releases the OTP
+ * macrocell from power down. It is idempotent and can be called before
+ * another module (for example the TrustEngine) needs to read the OTP
+ * root key.
+ *
+ * @return
+ *    - BK_OK: succeed
+ *    - others: other errors.
+ */
+bk_err_t bk_otp_power_on(void);
 /**
  * @brief OTP API
  * @defgroup bk_api_otp OTP API group
