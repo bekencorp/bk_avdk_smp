@@ -376,7 +376,7 @@ bk_err_t ntwk_udp_ctrl_chan_stop(void)
 
     if (ntwl_udp_ctrl_info->thread != NULL)
     {
-        rtos_thread_join(ntwl_udp_ctrl_info->thread);
+        rtos_thread_join(&ntwl_udp_ctrl_info->thread);
         ntwl_udp_ctrl_info->thread = NULL;
     }
 

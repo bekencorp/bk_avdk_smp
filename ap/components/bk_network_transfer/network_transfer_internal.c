@@ -182,7 +182,7 @@ bk_err_t ntwk_msg_stop(void)
     /* wait for thread to exit naturally */
     if (ntwk_in_cfg->thd)
     {
-        rtos_thread_join(ntwk_in_cfg->thd);
+        rtos_thread_join(&ntwk_in_cfg->thd);
         ntwk_in_cfg->thd = NULL;
     }
 

@@ -363,7 +363,7 @@ bk_err_t ntwk_tcp_ctrl_chan_stop(void)
 
     if (ntwl_tcp_ctrl_info->thread != NULL)
     {
-        rtos_thread_join(ntwl_tcp_ctrl_info->thread);
+        rtos_thread_join(&ntwl_tcp_ctrl_info->thread);
         ntwl_tcp_ctrl_info->thread = NULL;
     }
 
@@ -1179,7 +1179,7 @@ bk_err_t ntwk_tcp_ctrl_client_chan_stop(void)
 
     if (ntwk_tcp_ctrl_client_info->thread != NULL)
     {
-        rtos_thread_join(ntwk_tcp_ctrl_client_info->thread);
+        rtos_thread_join(&ntwk_tcp_ctrl_client_info->thread);
         ntwk_tcp_ctrl_client_info->thread = NULL;
     }
 
@@ -1472,7 +1472,7 @@ bk_err_t ntwk_tcp_video_client_chan_stop(void)
 
     if (video_tcp_client_service->video_thd)
     {
-        rtos_thread_join(video_tcp_client_service->video_thd);
+        rtos_thread_join(&video_tcp_client_service->video_thd);
         video_tcp_client_service->video_thd = NULL;
     }
 
@@ -1743,7 +1743,7 @@ bk_err_t ntwk_tcp_audio_client_chan_stop(void)
 
     if (aud_tcp_client_service->aud_thd)
     {
-        rtos_thread_join(aud_tcp_client_service->aud_thd);
+        rtos_thread_join(&aud_tcp_client_service->aud_thd);
         aud_tcp_client_service->aud_thd = NULL;
     }
 
