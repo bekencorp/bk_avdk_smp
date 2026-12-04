@@ -2143,6 +2143,20 @@ int host_wlan_add_netif(uint8_t *mac)
 		return ERR_ARG;
 	}
 
+	/* The netif is added only once: if it is still linked in netif_list,
+	 * keep the existing instance instead of adding it again. */
+	{
+		struct netif *n;
+
+		for (n = netif_list; n != NULL; n = n->next) {
+			if (n == &wlan_if->netif) {
+				LWIP_LOGI("netif %c%c already added, skip\n",
+				          wlan_if->netif.name[0], wlan_if->netif.name[1]);
+				return ERR_OK;
+			}
+		}
+	}
+
 	ip_addr_set_ip4_u32(&wlan_if->ipaddr, INADDR_ANY);
 	err = netifapi_netif_add(&wlan_if->netif,
 		ip_2_ip4(&wlan_if->ipaddr),
@@ -2193,32 +2207,6 @@ int host_wlan_add_p2p_netifs(void)
 	p2p_netif_added = 1;
 	return ERR_OK;
 #endif
-}
-
-int host_wlan_remove_netif(void)
-{
-    err_t err = netifapi_netif_remove(&g_mlan.netif);
-
-    if (err != ERR_OK) {
-        LWIP_LOGE("remove host wlan netif, failed(%d)\n", err);
-        return err;
-    }
-
-    return ERR_OK;
-
-}
-
-int host_wlan_remove_sap_netif(void)
-{
-    err_t err = netifapi_netif_remove(&g_uap.netif);
-
-    if (err != ERR_OK) {
-        LWIP_LOGE("remove host wlan netif, failed(%d)\n", err);
-        return err;
-    }
-
-    return ERR_OK;
-
 }
 
 #endif

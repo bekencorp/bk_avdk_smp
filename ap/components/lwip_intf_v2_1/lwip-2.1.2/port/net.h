@@ -89,8 +89,6 @@ int host_wlan_add_netif(uint8_t *mac);
 #if CONFIG_P2P
 int host_wlan_add_p2p_netifs(void);
 #endif
-int host_wlan_remove_netif(void);
-int host_wlan_remove_sap_netif(void);
 #endif
 #if CONFIG_LWIP_PPP_SUPPORT
 void *net_get_ppp_netif_handle(void);
