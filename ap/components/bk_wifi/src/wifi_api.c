@@ -246,12 +246,6 @@ bk_err_t bk_wifi_init(void)
     ap_rlk_drv_init();
 #endif
 
-    if (wifi_is_inited())
-    {
-        WDRV_LOGD("wifi already init!\n");
-        host_wlan_remove_netif();
-    }
-
     bk_wifi_sta_get_mac((uint8_t *)mac);
     host_wlan_add_netif(mac);
     //ToDo: AP Netif should add separated
@@ -290,10 +284,6 @@ bk_err_t bk_wifi_sta_stop(void)
     {
         WDRV_LOGD("%s failed, ret=%d\n",__func__, ret);
     }
-
-#if CONFIG_LWIP
-    host_wlan_remove_netif();
-#endif
 
     wifi_clear_state_bit(WIFI_STA_STARTED_BIT);
     WDRV_LOGI("sta stopped(%x)\n", s_wifi_state_bits);
@@ -697,7 +687,6 @@ void bk_wifi_ap_init(void)
     {
         WDRV_LOGD("wifi already init, reinit anyway!\n");
         uap_ip_down();
-        host_wlan_remove_sap_netif();
     }
 
     bk_wifi_ap_get_mac((uint8_t *)mac);
@@ -966,7 +955,6 @@ bk_err_t bk_wifi_ap_stop(void)
 
     WDRV_LOGI("ap stopped\n");
     uap_ip_down();
-    host_wlan_remove_sap_netif();
     wifi_clear_state_bit(WIFI_AP_STARTED_BIT);
 
     return BK_OK;
