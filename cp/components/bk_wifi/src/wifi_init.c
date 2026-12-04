@@ -26,6 +26,7 @@
 #include "bk_workqueue.h"
 #include "modules/pm.h"
 #include "bk_rf_internal.h"
+extern void net_wlan_init(void);
 //#include "rwnx_rx.h"
 #if CONFIG_WIFI_VNET_CONTROLLER
 #include "controller_wifi_if.h"
@@ -121,6 +122,9 @@ int wifi_init(const wifi_init_config_t *config)
 
 	/* start wpa_supplicant/hostapd eloop thread */
 	wpas_thread_start(); //TODO Choose a better name
+
+	/* Create the sta/softap netifs once and keep them for the whole runtime */
+	net_wlan_init();
 
 	extern void coex_ictw_report_wifi_open_status(bool is_wifi_open);
 	coex_ictw_report_wifi_open_status(true);
