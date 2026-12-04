@@ -894,7 +894,7 @@ static int wpa_driver_set_mode(void *priv, enum nl80211_iftype nlmode)
 			wpa_driver_teardown_sockets(drv);
 			wpa_driver_release_sta_l2(drv);
 #if CONFIG_LWIP
-			net_wlan_remove_netif(mac);
+			net_wlan_unbind_netif(mac);
 #endif
 			ret = rw_msg_send_remove_if(drv->vif_index);
 			if (ret)
@@ -984,7 +984,7 @@ static int wpa_driver_recreate_supplicant_sta_vif(struct hostap_driver_data *drv
 	wpa_driver_teardown_sockets(drv);
 	wpa_driver_release_sta_l2(drv);
 #if CONFIG_LWIP
-	net_wlan_remove_netif(old_mac);
+	net_wlan_unbind_netif(old_mac);
 #endif
 	ret = rw_msg_send_remove_if(drv->vif_index);
 	if (ret)
