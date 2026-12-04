@@ -83,6 +83,9 @@
 
 #include "bk_uart.h"
 #include "bk_wifi.h"
+#if CONFIG_P2P
+#include <components/system.h>   /* bk_get_mac / MAC_TYPE_P2P */
+#endif
 #include "bk_private/bk_wifi.h"
 #ifdef CONFIG_WIFI_VNET_CONTROLLER
 #include "controller_wifi_if.h"
@@ -113,15 +116,36 @@ const char wlan_name[][6] =
     "wlan2\0",
     "wlan3\0",
 };
+#include "net.h"
 static void low_level_init(struct netif *netif)
 {
-    void *vif = netif->state;
-    u8 *macptr = wifi_netif_vif_to_mac(vif);
-	int vif_index = wifi_netif_vif_to_vifid(vif);
+	u8 macptr[6] = {0};
+
+	if (netif == net_get_sta_handle())
+		bk_wifi_sta_get_mac(macptr);
+	else if (netif == net_get_uap_handle())
+		bk_wifi_ap_get_mac(macptr);
+#if CONFIG_P2P
+	/* GO and GC share one p2p device address (base ^ 0x02). */
+	else if (netif == net_get_p2p_go_handle() ||
+	         netif == net_get_p2p_gc_handle())
+		bk_get_mac(macptr, MAC_TYPE_P2P);
+#endif
+	else
+		return;
 
 #if LWIP_NETIF_HOSTNAME
-    /* Initialize interface hostname */
-    netif->hostname = (char*)&wlan_name[vif_index];
+	/* Initialize interface hostname */
+	{
+		int idx = (netif == net_get_sta_handle()) ? 0 : 1;
+#if CONFIG_P2P
+		if (netif == net_get_p2p_go_handle())
+			idx = 2;
+		else if (netif == net_get_p2p_gc_handle())
+			idx = 3;
+#endif
+		netif->hostname = (char*)&wlan_name[idx];
+	}
 #endif /* LWIP_NETIF_HOSTNAME */
 
     /* set MAC hardware address length */
