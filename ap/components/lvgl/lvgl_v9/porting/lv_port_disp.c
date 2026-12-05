@@ -37,6 +37,10 @@ static void disp_flush(lv_display_t * disp, const lv_area_t * area, uint8_t * px
  **********************/
 volatile bool disp_flush_enabled = true;
 
+/* Optional overrides, set by the application before lv_vendor_init(). */
+static lv_port_disp_user_flush_cb_t s_user_flush_cb = NULL;
+static lv_color_format_t s_user_color_format = LV_COLOR_FORMAT_UNKNOWN;
+
 /**********************
  *      MACROS
  **********************/
@@ -148,6 +152,16 @@ static void disp_invalidate_area_rounder(lv_event_t *e)
 /**********************
  *   GLOBAL FUNCTIONS
  **********************/
+void lv_port_disp_set_user_flush_cb(lv_port_disp_user_flush_cb_t cb)
+{
+    s_user_flush_cb = cb;
+}
+
+void lv_port_disp_set_color_format(lv_color_format_t cf)
+{
+    s_user_color_format = cf;
+}
+
 void bk_lv_port_disp_init(lv_vnd_data_t *vnd_data)
 {
     /*-------------------------
@@ -169,6 +183,9 @@ void bk_lv_port_disp_init(lv_vnd_data_t *vnd_data)
 #if (LV_COLOR_DEPTH == 16 && CONFIG_LV_COLOR_16_SWAP)
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565_SWAPPED);
 #endif
+    if (s_user_color_format != LV_COLOR_FORMAT_UNKNOWN) {
+        lv_display_set_color_format(disp, s_user_color_format);
+    }
     lv_display_set_flush_cb(disp, disp_flush);
     lv_display_set_user_data(disp, vnd_data);
     lv_display_set_rotation(disp, vnd_data->config.rotation);
@@ -285,7 +302,9 @@ static void disp_flush(lv_display_t * disp_drv, const lv_area_t * area, uint8_t 
     }
 
     if (disp_flush_enabled) {
-        if (vnd_data->config.render_mode == RENDER_PARTIAL_MODE) {
+        if (s_user_flush_cb != NULL) {
+            s_user_flush_cb(disp_drv, area, px_map);
+        } else if (vnd_data->config.render_mode == RENDER_PARTIAL_MODE) {
             lv_disp_flush_for_partial_mode(disp_drv, area, px_map);
         } else if (vnd_data->config.render_mode == RENDER_DIRECT_MODE) {
             lv_disp_flush_for_direct_mode(disp_drv, area, px_map);

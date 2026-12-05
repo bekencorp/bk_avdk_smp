@@ -633,6 +633,7 @@ static void lv_task_entry(void *arg)
         lv_vendor_disp_lock();
         sleep_time = lv_task_handler();
         lv_vendor_disp_unlock();
+
 #if CONFIG_LVGL_TASK_SLEEP_TIME_CUSTOMIZE
         sleep_time = CONFIG_LVGL_TASK_SLEEP_TIME;
 #else
