@@ -82,6 +82,15 @@ void bk_baf_get_frame_desc(bk_baf_decoder_t * decoder,
 uint16_t bk_baf_get_width(const bk_baf_decoder_t * decoder);
 uint16_t bk_baf_get_height(const bk_baf_decoder_t * decoder);
 
+/* Canvas output format of the VPU decoder. Must be called BEFORE bk_baf_open();
+ * it is read once when the decoder is opened. Default (and only other accepted
+ * value) are:
+ *   BK_BAF_PIXEL_XRGB8888 - 4 bytes/px, legacy canvas (default),
+ *   BK_BAF_PIXEL_NV12     - 1.5 bytes/px (Y + interleaved UV, BT.601), roughly
+ *                           halves the decode-write and GPU-read bandwidth.
+ * bk_baf_get_frame_desc() reports whatever was requested here. */
+void bk_baf_set_canvas_format(bk_baf_pixel_format_t format);
+
 /* Loop count: 0 = infinite, 1 = play once then END, >1 = play N times. */
 int32_t bk_baf_get_loop_count(const bk_baf_decoder_t * decoder);
 void bk_baf_set_loop_count(bk_baf_decoder_t * decoder, int32_t count);

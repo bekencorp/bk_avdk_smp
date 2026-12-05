@@ -40,6 +40,11 @@ uint8_t * baf_decoder_get_alpha_mask(void * context);
 int32_t baf_decoder_get_loop_count(const void * context);
 void baf_decoder_set_loop_count(void * context, int32_t count);
 
+/* Canvas format selected by the adapter through bk_baf_set_canvas_format().
+ * Implemented by the open adapter (bk_baf_adapter.c) and read by the closed core
+ * when it configures the VPU decoder. Returns BK_BAF_PIXEL_XRGB8888 by default. */
+bk_baf_pixel_format_t baf_decoder_get_output_format(void);
+
 /* Closed-core compositors. Composite @p canvas (XRGB8888) modulated by @p alpha
  * (A8; NULL = fully opaque) into @p dst (ARGB8888). Two modes:
  *   @p is_new_layer = false : base -- clear @p dst to @p clear_argb, then write

@@ -63,6 +63,25 @@ static void * s_baf_gpu_handle = NULL;
 static bk_baf_render_backend_t s_backend = BK_BAF_RENDER_GPU;
 static bool s_gpu_owned = false;
 
+/* Canvas format requested for the VPU decoder output. Read once when a decoder
+ * is opened (baf_decoder_open -> decoder_instances_init/buffers_allocate), so it
+ * must be set before bk_baf_open(). Defaults to the legacy XRGB8888 canvas. */
+static bk_baf_pixel_format_t s_canvas_format = BK_BAF_PIXEL_XRGB8888;
+
+void bk_baf_set_canvas_format(bk_baf_pixel_format_t format)
+{
+    if(format == BK_BAF_PIXEL_NV12 || format == BK_BAF_PIXEL_XRGB8888) {
+        s_canvas_format = format;
+    }
+}
+
+/* Closed-core query (see modules/baf_decoder.h): the core reads this when it
+ * configures the VPU decoder and sizes the canvas. */
+bk_baf_pixel_format_t baf_decoder_get_output_format(void)
+{
+    return s_canvas_format;
+}
+
 avdk_err_t bk_baf_init(const bk_baf_hw_config_t * hw)
 {
     if(hw == NULL) return AVDK_ERR_INVAL;
@@ -226,10 +245,15 @@ void bk_baf_get_frame_desc(bk_baf_decoder_t * decoder,
     uint16_t h = bk_baf_get_height(decoder);
     if(rgb != NULL) {
         rgb->data = (decoder != NULL) ? decoder->ops->get_canvas(decoder->context) : NULL;
-        rgb->format = BK_BAF_PIXEL_XRGB8888;
+        if(s_canvas_format == BK_BAF_PIXEL_NV12) {
+            rgb->format = BK_BAF_PIXEL_NV12;
+            rgb->stride = (uint32_t)w;   /* NV12: Y and UV rows are both w bytes */
+        } else {
+            rgb->format = BK_BAF_PIXEL_XRGB8888;
+            rgb->stride = (uint32_t)w * 4U;
+        }
         rgb->width = w;
         rgb->height = h;
-        rgb->stride = (uint32_t)w * 4U;
     }
     if(alpha != NULL) {
         uint8_t * a = (decoder != NULL && decoder->ops->get_alpha_mask != NULL)

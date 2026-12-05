@@ -90,6 +90,7 @@ typedef enum {
     BK_BAF_PIXEL_XRGB8888 = 0,  /* decoded canvas: BGRA byte order, X ignored */
     BK_BAF_PIXEL_ARGB8888,      /* composed straight-alpha frame */
     BK_BAF_PIXEL_A8,            /* alpha mask (one byte per pixel) */
+    BK_BAF_PIXEL_NV12,          /* decoded canvas: Y plane + interleaved UV, BT.601 */
 } bk_baf_pixel_format_t;
 
 typedef struct {
